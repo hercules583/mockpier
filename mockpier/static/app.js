@@ -44,7 +44,7 @@ const note=(text,c='')=>`<div class="note ${c}">${esc(text)}</div>`
 const idFor=()=> 'DEMO-'+Math.random().toString(36).slice(2,8).toUpperCase()
 const names=()=>({home:t('联调工作台','Workspace'),lab:t('异常演练','Scenarios'),data:t('批量造数','Fixtures'),package:t('制作交付包','Partner kits'),logs:t('请求与回调','Activity'),code:t('接入指南','Connect')})
 function statusName(state){
-  const map={pending:'待处理',paid:'已支付',failed:'失败',cancelled:'已取消',refunding:'退款中',refunded:'已退款',refund_failed:'退款失败',draft:'草稿',sent:'已发送',signed:'已签署',declined:'已拒绝',expired:'已过期',voided:'已作废',created:'已创建',in_transit:'运输中',delivered:'已签收',returned:'已退回',exception:'配送异常',queued:'排队中',running:'识别中',completed:'已完成',rejected:'已驳回',succeeded:'已成功'}
+  const map={pending:slug==='pay'?'待支付':'待处理',paid:'已支付',failed:'失败',cancelled:'已取消',refunding:'退款中',refunded:'已退款',refund_failed:'退款失败',draft:'草稿',sent:'已发送',signed:'已签署',declined:'已拒绝',expired:'已过期',voided:'已作废',created:'已创建',in_transit:'运输中',delivered:'已签收',returned:'已退回',exception:'配送异常',queued:'排队中',running:'识别中',completed:'已完成',rejected:'已驳回',succeeded:'已成功'}
   return zh&&Object.hasOwn(map,state)?map[state]:state
 }
 function notify(text,bad=false){
@@ -116,6 +116,7 @@ function recordPanel(){
   </div>
   ${dest.length?`<h3>${t('将这条记录更新为','Move this record to')}</h3>${controls()}<div class="row">${dest.map((d,i)=>btn('move',statusName(d),'right',i===0?'primary':'',d)).join('')}</div>`:note(t('已到终态。可以重发历史通知，或新建一条记录。','Final state. Replay an event or create a new record.'))}
   <div class="row">${btn('clock',t('快进时间','Fast-forward'),'time','small')}${doc.external?'':btn('sync',t('示例客户查单同步','Sync demo client'),'reload','small')}</div>
+  ${ob.changes?.length?btn('case',t('提取并复跑回归用例','Extract & replay regression'),'code','light'):''}
   <details><summary>${t('查看请求体','Inspect input')}</summary>${block(ob.input)}</details></div>`
 }
 function homePage(){
@@ -244,6 +245,8 @@ async function demo(mode){
 async function action(k,a){
   if(k==='menu')return $('sidebar').classList.toggle('open')
   $('sidebar').classList.remove('open')
+  if(k==='case')return deriveCase()
+  if(k==='saveCase')return downloadCase()
   if(k==='close')return $('modal').close()
   if(k==='copy'){await navigator.clipboard.writeText(a);return notify(t('已复制','Copied'))}
   if(k==='lang'){zh=!zh;localStorage.mpLang=zh?'zh':'en';return paint()}
@@ -301,9 +304,10 @@ async function action(k,a){
     slug=res.service;selected='';notify(t('添加成功。自检后可下载运行包。','Service added. Run a self-test before sharing.'));window.scrollTo(0,0)
   }
   if(k==='check'){
+    const translations={'Create':'创建记录','Idempotent replay':'相同请求幂等重放','Read':'按编号查询','Arm one failure':'设置单次故障','Outage':'触发服务不可用','Recovery':'恢复服务','Delay and repeat':'延迟并重复通知','No early webhook':'未提前投递','Advance one hour':'快进一小时','Exactly one example client write':'示例客户只写入一次'}
     const res=await cmd('check')
     return dialog(t('独立空间自检','Isolated self-test'),note(t('自检验证模拟服务和内置示例客户，不验证外部系统。','Tests the simulator and sample client only.'))+
-      res.checks.map(r=>`<div class="between">${pill(r.ok?'PASS':'FAIL',r.ok?'':'red')}<b>${esc(r.name)}</b><small>${r.ms} ms</small></div>${r.message?note(r.message,'bad'):''}`).join('')+
+      res.checks.map(r=>`<div class="between">${pill(r.ok?'PASS':'FAIL',r.ok?'':'red')}<b>${esc(zh&&Object.hasOwn(translations,r.name)?translations[r.name]:r.name)}</b><small>${r.ms} ms</small></div>${r.message?note(r.message,'bad'):''}`).join('')+
       `<div class="row">${btn('close',t('完成','Done'),'check','primary')}${res.ok?link('kit',t('下载运行包','Download ZIP')):''}</div>`)
   }
   await refresh()
@@ -344,3 +348,23 @@ setInterval(async()=>{
   }catch(err){notify(t('本地服务连接中断，请检查终端。','Connection lost. Check the local server.'),true)}
 },2400)
 refresh().catch(err=>{$('page').innerHTML=note(err.message,'bad')})
+let savedCase
+async function deriveCase(){
+  const response=await cmd('case',{id:selected})
+  savedCase=response.case
+  const info=response.result
+  const outcome=info.ok?t(`通过 · 已在空白测试空间复跑 ${info.checks.length} 步`,`Passed · ${info.checks.length} steps in a fresh room`):info.checks.at(-1).message
+  dialog(t('提取回归用例','Extract regression'),
+    note(outcome,info.ok?'good':'bad')+
+    `<p>${t('使用服务定义中的样例替换原订单。保留状态切换、通知延迟和次数，最后核对服务商和示例客户。手动重发、原始操作间隔、外部回调和客户数据库不在复现范围内。','Uses the contract sample instead of the original input. Replays transitions, delays and copies. Excludes manual resends, operator timing, external receivers and application data.')}</p>`+
+    `<details><summary>${t('检查要共享的内容','Inspect before sharing')}</summary>${block(savedCase)}</details>`+
+    block(`python -m mockpier check --case ${slug}-case.json --junit report.xml`)+
+    btn('saveCase',t('下载回归用例','Download case'),'download','primary'))
+}
+function downloadCase(){
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(new Blob([json(savedCase)],{type:'application/json'}))
+  a.download=savedCase.service+'-case.json'
+  document.body.append(a);a.click();a.remove()
+  setTimeout(()=>URL.revokeObjectURL(a.href),10000)
+}

@@ -1,5 +1,4 @@
 """Black-box smoke tests and portable JSON test journeys with JUnit output."""
-import copy
 import time
 import uuid
 import xml.etree.ElementTree as ET
@@ -113,3 +112,38 @@ def junit(reports):
             if not c["ok"]:
                 ET.SubElement(case, "failure", message=c["message"])
     return ET.tostring(suite, encoding="utf-8", xml_declaration=True)
+
+
+def regression_case(service, key):
+    """Derive a minimal regression from state changes, not an HTTP traffic dump."""
+    resource = service["items"].get(key)
+    require(resource, "Unknown record", 404)
+    changes = resource.get("changes")
+    require(changes, "Choose an API-created record with 1-32 state changes")
+    spec = service["spec"]
+    synthetic = spec["sample"]
+    ref = synthetic[spec["key"]]
+    steps = [{"name": "Create synthetic record", "request": ["POST", spec["create"]],
+              "body": synthetic, "expect": {"code": spec.get("created_status", 201)}}]
+    delivered = None
+    count = delay = 0
+    for version, change in enumerate(changes, 2):
+        steps.append({"name": f"v{version} · {change['state']}", "op": "transition",
+                      "args": {"id": ref, **change}})
+        if change["copies"]:
+            delivered = {"state": change["state"], "version": version}
+            count += change["copies"]
+            delay = max(delay, change["delay"])
+    if delay:
+        steps.append({"name": "Release delayed notifications", "op": "advance",
+                      "args": {"seconds": delay + 1}})
+    expected = {f"items.{ref}.state": changes[-1]["state"], "metrics.sent": count}
+    if delivered:
+        expected.update({f"client.{ref}.{k}": v for k, v in delivered.items()})
+        if sum(bool(step["copies"]) for step in changes) == 1:
+            expected[f"client.{ref}.writes"] = 1
+            expected["metrics.ignored"] = count - 1
+    else:
+        expected["client"] = {}
+    steps.append({"name": "Verify provider and example client", "expect": expected})
+    return {"service": spec["slug"], "steps": steps}

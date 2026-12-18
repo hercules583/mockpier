@@ -5,7 +5,7 @@ import json
 import re
 import zipfile
 from pathlib import Path
-from .contract import pack, validate
+from .contract import validate
 
 ROOT = Path(__file__).parent
 FILES = ["__init__.py", "__main__.py", "contract.py", "engine.py", "store.py", "importer.py",

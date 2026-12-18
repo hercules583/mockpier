@@ -124,12 +124,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         data = self.read_body()
         if op == "import":
             return self.reply(200, draft(data.get("source"), data.get("slug", "partner"), data.get("bind", True)))
-        if op == "check":
-            from .runner import check
-            spec = pick(store.snapshot(name), ident(data.get("service")))["spec"]
+        if op in ("check", "case"):
+            from .runner import check, regression_case
+            service = pick(store.snapshot(name), ident(data.get("service")))
+            spec = service["spec"]
+            case = regression_case(service, ident(data.get("id"))) if op == "case" else None
             require(self.server.check_lock.acquire(blocking=False), "Check already running", 409)
             try:
-                return self.reply(200, check(port, spec))
+                result = check(port, spec, case["steps"] if case else None)
+                return self.reply(200, {"case": case, "result": result} if case else result)
             finally:
                 self.server.check_lock.release()
         return self.reply(200, store.run(name, op, data))

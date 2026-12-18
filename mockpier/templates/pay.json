@@ -12,5 +12,5 @@
     "failed": [], "cancelled": [], "refunded": []
   },
   "actions": [{"method":"POST","path":"/orders/{id}/refund","to":"refunding"}],
-  "response": {"order_id":"{{id}}","status":"{{state}}","amount":"{{input.amount}}","currency":"{{input.currency}}","version":"{{version}}"}
+  "response": {"order_id":"{{id}}","status":"{{state}}","amount":"{{input.amount}}","currency":"{{input.currency}}","discount":"{{input.discount}}","version":"{{version}}"}
 }

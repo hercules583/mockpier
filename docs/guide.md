@@ -92,6 +92,7 @@ Submit JSON via `POST /api/{room}/{operation}` with `X-MockPier: local` and `Con
 | `seed` | `groups` such as `[{"state":"paid","count":3,"set":{"discount":"coupon"}}]` | Insert up to 100 synthetic records atomically. Optional `notify:true` per group sends events. |
 | `import` | `source`, `slug`, `bind` | Generate a reviewable draft. |
 | `install` | `spec` | Add a validated, uniquely named contract in one room. |
+| `case` | `service`, `id` | Rebuild 1–32 transitions of an API-created record with the contract sample, then check it in an isolated room. Returns `case` and `result`. |
 | `check` | `service` | Run isolated smoke checks against the local simulator and sample client. |
 | `remove` | `confirm` equal to the room name | Delete an entire test room and queued jobs. A delivery already in progress cannot be recalled. |
 

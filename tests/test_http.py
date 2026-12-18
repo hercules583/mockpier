@@ -143,6 +143,48 @@ class HTTPTest(unittest.TestCase):
                 self.assertEqual(conn.getresponse().status, 403)
         self.assertEqual(self.c.snapshot()["offset"], 0)
 
+    def test_bundled_regression_matches_current_export(self):
+        self.c.api("POST", "/orders", ORDER)
+        self.c.transition("QA-1", "paid", copies=3)
+        result = self.c.command("case", id="QA-1")
+        self.assertEqual(result["case"],json.loads((ROOT/"examples/pay-case.json").read_text(encoding="utf-8")))
+        self.assertTrue(result["result"]["ok"])
+
+    def test_regression_replaces_source_inputs_and_exercises_delayed_duplicates(self):
+        self.c.api("POST", "/orders", dict(ORDER, note="customer detail"))
+        self.c.transition("QA-1","paid",delay=1800,copies=3)
+        self.c.transition("QA-1","refunding")
+        self.c.transition("QA-1","refunded")
+        replay = self.c.command("case",id="QA-1")
+        self.assertNotIn("customer detail",json.dumps(replay))
+        self.assertNotIn("QA-1",json.dumps(replay))
+        self.assertTrue(replay["result"]["ok"])
+        self.assertEqual(replay["case"]["steps"][-1]["expect"]["metrics.sent"], 5)
+        self.assertEqual(len(self.c.service_data()["jobs"]),3)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pay-case.json"
+            path.write_text(json.dumps(replay["case"]), encoding="utf-8")
+            completed = subprocess.run([sys.executable, "-m", "mockpier","check",
+                                        "--port",str(self.port),"--case",str(path)],
+                                       capture_output=True, cwd=ROOT)
+            self.assertEqual(completed.returncode,0,completed.stderr)
+            case = replay["case"]
+            case["steps"][-1]["expect"]["metrics.sent"] = 1
+            path.write_text(json.dumps(case), encoding="utf-8")
+            broken = subprocess.run([sys.executable, "-m", "mockpier","check",
+                                     "--port",str(self.port),"--case",str(path)],capture_output=True,cwd=ROOT)
+            self.assertEqual(broken.returncode,1)
+            self.assertIn(b"FAIL",broken.stdout)
+
+    def test_regression_without_delivery_and_unordered_keys(self):
+        self.c.api("POST", "/orders", ORDER, "first")
+        same = dict(reversed(list(ORDER.items())))
+        self.assertEqual(self.c.api("POST", "/orders", same, "first")[0],201)
+        self.c.transition("QA-1","paid",copies=0)
+        result = self.c.command("case",id="QA-1")
+        self.assertTrue(result["result"]["ok"])
+        self.assertEqual(result["case"]["steps"][-1]["expect"]["client"], {})
+
     def test_real_cli_and_mcp_round_trip(self):
         args = [sys.executable, "-m", "mockpier"]
         with tempfile.TemporaryDirectory() as d:

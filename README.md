@@ -19,6 +19,10 @@
 
 Your own application must be configured to use the sandbox URL. The simulator runs on loopback. It never proxies unknown requests to a payment provider. Use fictional data and disposable test keys.
 
+### Turn a manual test into a regression
+
+After a state change, click **Extract & replay regression**. MockPier replaces the original input with the contract sample and immediately runs the state changes, delays and notification counts in a fresh room. Download the JSON and send it to the other team. They can run `python -m mockpier check --case pay-case.json --junit report.xml` against the same contract. This is a minimized state test, so operator timing, HTTP faults, manual resends and external customer data stay out.
+
 ## Give a partner a sandbox
 
 Open **Partner kits**. Start from a built-in service, upload [the invoice OpenAPI example](examples/partner.json), or paste two lines.

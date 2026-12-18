@@ -1,7 +1,7 @@
 """An embedded, single-process store. Each operation commits one room or nothing."""
-import copy
 import sqlite3
 import threading
+import logging
 import time
 
 from . import engine
@@ -135,4 +135,4 @@ class Store:
                     else:
                         self.transact(name, lambda r: None)
                 except (Problem, sqlite3.Error) as error:
-                    print(f"Scheduler: {error}", flush=True)
+                    logging.warning("Scheduler: %s", error)

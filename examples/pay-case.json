@@ -1,0 +1,41 @@
+{
+  "service": "pay",
+  "steps": [
+    {
+      "name": "Create synthetic record",
+      "request": [
+        "POST",
+        "/orders"
+      ],
+      "body": {
+        "order_id": "DEMO-1042",
+        "amount": 5900,
+        "currency": "CNY"
+      },
+      "expect": {
+        "code": 201
+      }
+    },
+    {
+      "name": "v2 · paid",
+      "op": "transition",
+      "args": {
+        "id": "DEMO-1042",
+        "state": "paid",
+        "delay": 0,
+        "copies": 3
+      }
+    },
+    {
+      "name": "Verify provider and example client",
+      "expect": {
+        "items.DEMO-1042.state": "paid",
+        "metrics.sent": 3,
+        "client.DEMO-1042.state": "paid",
+        "client.DEMO-1042.version": 2,
+        "client.DEMO-1042.writes": 1,
+        "metrics.ignored": 2
+      }
+    }
+  ]
+}

@@ -1,6 +1,5 @@
 """The sandbox state machine. All functions here run inside a room transaction."""
-import collections
-import copy
+import json
 import hashlib
 import re
 import time
@@ -77,6 +76,13 @@ def change(s, key, target, now, delay=0, copies=1):
     obj = lookup(s, key)
     previous = obj["state"]
     require(target in s["spec"]["states"][previous], f"Blocked transition {previous} → {target}", 409)
+    changes = obj.get("changes")
+    if changes is not None:
+        # Keep only the decision and delivery instructions, never a copy of the input.
+        if len(changes) >= 32:
+            obj.pop("changes")
+        else:
+            changes.append({"state": target, "delay": delay, "copies": copies})
     obj.update(state=target, version=obj["version"]+1, updated=now)
     trace(s, now, "state", f"{previous} → {target}", key, version=obj["version"])
     return notify(s, obj, now, number(delay, 0, 604800), number(copies, 0, 5))
@@ -90,6 +96,8 @@ def insert(s, body, now, preset=None):
     require(key not in s["items"], "ID already exists", 409)
     require(len(s["items"]) < MAX_ITEMS, "Room full. Use a new room", 409)
     obj = {"id": key, "state": preset or spec["initial"], "version": 1, "input": body, "updated": now}
+    if preset is None:
+        obj["changes"] = []
     s["items"][key] = obj
     trace(s, now, "seed" if preset else "create", obj["state"], key)
     if not preset and s["rule"]:
@@ -141,7 +149,8 @@ def request(s, method, path, body, now, token=None):
     cache = s["keys"]
     if token and method != "GET":
         require(len(token) <= 160, "Idempotency-Key too long")
-        digest = hashlib.sha256(pack([method, path, body])).hexdigest()
+        canonical = json.dumps([method, path, body], sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(canonical.encode()).hexdigest()
         if token in cache:
             old = cache[token]
             require(old["digest"] == digest, "Idempotency-Key reused with a different request", 409)
