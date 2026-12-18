@@ -1,0 +1,53 @@
+{
+  "slug": "invoice",
+  "name": "Invoice desk",
+  "routes": [],
+  "create": "/invoices",
+  "read": "/invoices/{id}",
+  "key": "invoice_id",
+  "required": {
+    "invoice_id": "string",
+    "amount": "positive",
+    "title": "string"
+  },
+  "sample": {
+    "invoice_id": "INV-001",
+    "amount": 12500,
+    "title": "演示企业"
+  },
+  "created_status": 201,
+  "initial": "pending",
+  "states": {
+    "pending": [
+      "issued",
+      "rejected"
+    ],
+    "issued": [
+      "reversing"
+    ],
+    "reversing": [
+      "reversed",
+      "reversal_failed"
+    ],
+    "rejected": [],
+    "reversal_failed": [
+      "reversing"
+    ],
+    "reversed": []
+  },
+  "response": {
+    "invoice_id": "{{id}}",
+    "amount": "{{input.amount}}",
+    "status": "{{state}}",
+    "title": "{{input.title}}",
+    "version": "{{version}}"
+  },
+  "actions": [
+    {
+      "method": "POST",
+      "path": "/invoices/{id}/reverse",
+      "to": "reversing"
+    }
+  ],
+  "zh": "电子发票联调"
+}

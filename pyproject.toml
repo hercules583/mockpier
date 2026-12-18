@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Ship a local, stateful API sandbox with your integration docs"
 readme = "README.md"
 requires-python = ">=3.10"
-license = {file = "LICENSE"}
+license = "MIT"
 dependencies = []
 
 [project.optional-dependencies]
@@ -19,6 +19,7 @@ mockpier = "mockpier.__main__:main"
 
 [tool.setuptools]
 packages = ["mockpier"]
+include-package-data = false
 
 [tool.setuptools.package-data]
 mockpier = ["static/*", "templates/*.json", "kit/*"]

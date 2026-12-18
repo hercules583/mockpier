@@ -44,7 +44,7 @@ const note=(text,c='')=>`<div class="note ${c}">${esc(text)}</div>`
 const idFor=()=> 'DEMO-'+Math.random().toString(36).slice(2,8).toUpperCase()
 const names=()=>({home:t('联调工作台','Workspace'),lab:t('异常演练','Scenarios'),data:t('批量造数','Fixtures'),package:t('制作交付包','Partner kits'),logs:t('请求与回调','Activity'),code:t('接入指南','Connect')})
 function statusName(state){
-  const map={pending:slug==='pay'?'待支付':'待处理',paid:'已支付',failed:'失败',cancelled:'已取消',refunding:'退款中',refunded:'已退款',refund_failed:'退款失败',draft:'草稿',sent:'已发送',signed:'已签署',declined:'已拒绝',expired:'已过期',voided:'已作废',created:'已创建',in_transit:'运输中',delivered:'已签收',returned:'已退回',exception:'配送异常',queued:'排队中',running:'识别中',completed:'已完成',rejected:'已驳回',succeeded:'已成功'}
+  const map={pending:slug==='pay'?'待支付':'待处理',paid:'已支付',failed:'失败',cancelled:'已取消',refunding:'退款中',refunded:'已退款',refund_failed:'退款失败',draft:'草稿',sent:'已发送',signed:'已签署',declined:'已拒绝',expired:'已过期',voided:'已作废',created:'已创建',in_transit:'运输中',delivered:'已签收',returned:'已退回',exception:'配送异常',queued:'排队中',running:'识别中',completed:'已完成',rejected:'已驳回',succeeded:'已成功',issued:'已开票',reversing:'红冲中',reversal_failed:'红冲失败',reversed:'已红冲'}
   return zh&&Object.hasOwn(map,state)?map[state]:state
 }
 function notify(text,bad=false){

@@ -1,0 +1,68 @@
+{
+  "service": "invoice",
+  "steps": [
+    {
+      "name": "Create synthetic record",
+      "request": [
+        "POST",
+        "/invoices"
+      ],
+      "body": {
+        "invoice_id": "INV-001",
+        "amount": 12500,
+        "title": "演示企业"
+      },
+      "expect": {
+        "code": 201
+      }
+    },
+    {
+      "name": "v2 · issued",
+      "op": "transition",
+      "args": {
+        "id": "INV-001",
+        "state": "issued",
+        "delay": 1800,
+        "copies": 2
+      }
+    },
+    {
+      "name": "v3 · reversing",
+      "op": "transition",
+      "args": {
+        "id": "INV-001",
+        "state": "reversing",
+        "delay": 0,
+        "copies": 1
+      }
+    },
+    {
+      "name": "v4 · reversed",
+      "op": "transition",
+      "args": {
+        "id": "INV-001",
+        "state": "reversed",
+        "delay": 0,
+        "copies": 1
+      }
+    },
+    {
+      "name": "Release delayed notifications",
+      "op": "advance",
+      "args": {
+        "seconds": 1801
+      }
+    },
+    {
+      "name": "Verify provider and example client",
+      "expect": {
+        "items.INV-001.state": "reversed",
+        "metrics.sent": 4,
+        "client.INV-001.state": "reversed",
+        "client.INV-001.version": 4,
+        "metrics.ignored": 2,
+        "client.INV-001.writes": 2
+      }
+    }
+  ]
+}

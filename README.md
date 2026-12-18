@@ -41,7 +41,7 @@ Choose **Generate draft**. Review the ID, fields, states, response and webhook m
 | Shipping | `POST /parcels` | Move a parcel from transit to an exception and back |
 | Document OCR | `POST /jobs` | Complete a job with a synthetic result, or fail and retry |
 
-The importer creates an editable draft. It cannot infer a provider's actual rules, credentials, signing protocol or complete schemas. The built-ins use example protocols. Confirm compatibility against the provider before going live.
+Compare the [invoice API description](examples/partner.json) with a [reviewed invoice and reversal workflow](examples/invoice/invoice.json). The importer creates an editable draft. It cannot infer a provider's actual rules, credentials, signing protocol or complete schemas. The built-ins use example protocols. Confirm compatibility against the provider before going live.
 
 ## Automate the hard parts
 

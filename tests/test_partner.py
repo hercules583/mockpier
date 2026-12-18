@@ -23,6 +23,25 @@ class PartnerTest(unittest.TestCase):
         self.addCleanup(self.store.close)
         self.source = read_document(ROOT / "examples/partner.json")
 
+    def test_partner_example_and_all_builtin_smoke_journeys(self):
+        from mockpier.server import Server
+        from mockpier.runner import check
+        import threading
+        templates = {**self.templates, **load_templates(ROOT / "examples/invoice")}
+        with Server(0, Store(templates)) as server:
+            thread = threading.Thread(target=server.serve_forever, args=(.02,), daemon=True)
+            thread.start()
+            try:
+                for spec in templates.values():
+                    report = check(server.server_port, spec)
+                    self.assertTrue(report["ok"], report)
+                case = json.loads((ROOT / "examples/invoice-case.json").read_text(encoding="utf-8"))
+                report = check(server.server_port, templates["invoice"], case["steps"])
+                self.assertTrue(report["ok"], report)
+            finally:
+                server.shutdown()
+                thread.join(3)
+
     def test_import_and_drive_openapi(self):
         spec = draft(self.source, "invoices")["spec"]
         self.store.run("test", "install", {"spec": spec})
