@@ -1,0 +1,12 @@
+{
+  "service": "pay",
+  "steps": [
+    {"name":"Place order","request":["POST","/orders"],"body":{"order_id":"A01","amount":100,"currency":"CNY"},"expect":{"code":201,"body.status":"pending"}},
+    {"name":"Hold payment callback","op":"transition","args":{"id":"A01","state":"paid","delay":1800,"copies":2}},
+    {"name":"Consumer query","request":["GET","/orders/A01"],"expect":{"code":200,"body.status":"paid"}},
+    {"name":"Start refund","request":["POST","/orders/A01/refund"],"expect":{"code":200,"body.status":"refunding"}},
+    {"name":"Complete refund","op":"transition","args":{"id":"A01","state":"refunded"}},
+    {"name":"Release stale payment notifications","op":"advance","args":{"seconds":1801}},
+    {"name":"No rollback or repeated writes","expect":{"client.A01.state":"refunded","metrics.ignored":2,"client.A01.writes":2,"items.A01.state":"refunded"}}
+  ]
+}

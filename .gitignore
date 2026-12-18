@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.db*
+*.sqlite*
+*.zip
+*.egg-info/
+build/
+dist/
+.coverage
+.DS_Store
+.env
+.openai/
+.private/

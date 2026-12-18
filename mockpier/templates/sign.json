@@ -1,0 +1,8 @@
+{
+  "slug":"sign","name":"E-signature","zh":"电子签约",
+  "create":"/contracts","read":"/contracts/{id}","key":"contract_id",
+  "required":{"contract_id":"string","title":"string"},
+  "sample":{"contract_id":"DOC-204","title":"Example service agreement"},
+  "initial":"draft","states":{"draft":["sent","voided"],"sent":["signed","declined","expired","voided"],"signed":[],"declined":[],"expired":[],"voided":[]},
+  "actions":[{"method":"POST","path":"/contracts/{id}/send","to":"sent"}]
+}

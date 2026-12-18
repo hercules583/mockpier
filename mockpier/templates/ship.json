@@ -1,0 +1,7 @@
+{
+  "slug":"ship","name":"Shipping","zh":"物流配送",
+  "create":"/parcels","read":"/parcels/{id}","key":"tracking_id",
+  "required":{"tracking_id":"string"},
+  "sample":{"tracking_id":"PKG-108","zone":"test-east"},
+  "initial":"created","states":{"created":["in_transit","cancelled"],"in_transit":["delivered","exception"],"exception":["in_transit","returned"],"cancelled":[],"delivered":[],"returned":[]}
+}

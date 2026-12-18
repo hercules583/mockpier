@@ -1,0 +1,9 @@
+{
+  "slug":"job","name":"Document OCR","zh":"文档识别",
+  "create":"/jobs","read":"/jobs/{id}","key":"job_id",
+  "required":{"job_id":"string","file":"string"},
+  "sample":{"job_id":"TASK-092","file":"sample.pdf","text":"Sample document"},
+  "initial":"queued","states":{"queued":["running","rejected"],"running":["completed","failed"],"failed":["queued"],"completed":[],"rejected":[]},
+  "response":{"taskId":"{{id}}","status":"{{state}}","version":"{{version}}"},
+  "variants":{"completed":{"taskId":"{{id}}","status":"completed","version":"{{version}}","result":{"text":"{{input.text}}"}}}
+}

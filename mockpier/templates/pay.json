@@ -1,0 +1,16 @@
+{
+  "slug": "pay", "name": "Payments", "zh": "支付与退款",
+  "create": "/orders", "read": "/orders/{id}", "key": "order_id",
+  "required": {"order_id": "string", "amount": "positive", "currency": "string"},
+  "sample": {"order_id": "DEMO-1042", "amount": 5900, "currency": "CNY"},
+  "initial": "pending",
+  "states": {
+    "pending": ["paid", "failed", "cancelled"],
+    "paid": ["refunding"],
+    "refunding": ["refunded", "refund_failed"],
+    "refund_failed": ["refunding"],
+    "failed": [], "cancelled": [], "refunded": []
+  },
+  "actions": [{"method":"POST","path":"/orders/{id}/refund","to":"refunding"}],
+  "response": {"order_id":"{{id}}","status":"{{state}}","amount":"{{input.amount}}","currency":"{{input.currency}}","version":"{{version}}"}
+}
