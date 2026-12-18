@@ -1,0 +1,24 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "Local invoice example", "version": "1"},
+  "paths": {
+    "/invoices": {
+      "post": {
+        "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Input"}}}},
+        "responses": {"201": {"description": "Created"}}
+      }
+    },
+    "/invoices/{invoice_id}": {
+      "get": {
+        "parameters": [{"name":"invoice_id","in":"path","required":true,"schema":{"type":"string"}}],
+        "responses": {"200": {"description":"Invoice status","content":{"application/json":{"schema":{"type":"object","properties":{"invoice_id":{"type":"string"},"amount":{"type":"integer"},"status":{"type":"string"}}}}}}}
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Input": {"type": "object", "required": ["invoice_id", "amount"],
+        "properties": {"invoice_id": {"type": "string"}, "amount": {"type": "integer"}}}
+    }
+  }
+}
