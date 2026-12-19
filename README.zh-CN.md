@@ -1,10 +1,33 @@
-# MockPier · 交给甲方就能用的本地联调沙箱
+# MockPier · 没有第三方测试环境，也能联调
 
-**服务商没有测试环境，也能给甲方一套能调通的模拟接口。测试人员可以自己控制支付、退款、签约、物流和异步任务的结果。**
+**给智能体一句业务要求，让它在本机做出能下单、查状态、发通知的模拟接口。** 可以临时跑一次，也可以保留固定地址，供自动化脚本每天调用。Python 3.10+，核心功能无需安装依赖。
 
-[下载 ZIP](https://github.com/hercules583/mockpier/archive/refs/heads/main.zip) · [English](README.md) · [接口和自动化参考](docs/guide.md)
+[看样例](examples/seats.design.json) · [智能体接入](skills/mockpier/SKILL.md) · [常驻与自动化](docs/guide.md#persistent-host) · [迭代计划](ROADMAP.md) · [English](README.md)
 
-例如甲方正在接你的支付服务。你把下单、查单、退款和通知规则配置好，发给甲方一个 ZIP。甲方在自己的测试机上启动，把测试程序的接口地址指向本地，就可以验证“付款成功了，通知却没来”“退款完成后又收到付款通知”等情况。全程使用模拟数据，不发生真实扣款。
+## 把这句话发给能读取代码、运行命令的智能体
+
+> 使用 https://github.com/hercules583/mockpier ，读 AGENTS.md。做一个培训班报名沙箱，每班 6 人，开放前拒绝报名，订 4 个再订 3 个要失败。退订后应能一次订满 6 个，重试不能多扣名额。请直接跑验收，给我接口地址、失败反例和可以交给联调方的包。未确认规则单独列出。
+
+智能体负责读需求和生成配置。MockPier 负责运行接口、检查预期和打包。给它的第三方文档、报文和用例请先脱敏。第一次试用也可以直接在仓库根目录运行以下命令。
+
+```sh
+python -m mockpier design examples/seats.design.json --out .mockpier-seats
+```
+
+工具会自己启动临时服务并在跑完后关闭。用一个新目录接收结果。Windows 可把 `python` 换为 `py -3`，macOS 或 Linux 可用 `python3`。
+
+| 你需要的结果 | 到哪里看 |
+| --- | --- |
+| 哪条业务规则通过或失败 | `report.json` 里有首次业务断言、每步状态、失败位置和待确认项 |
+| 给甲方复现 | 通过后生成 `seats.zip`，含本地服务、Postman 集合、合成测试数据和复跑说明 `REPLAY.txt` |
+| 长期给自动化用 | 在新终端运行 `python -m mockpier host --templates .mockpier-seats/templates --data .mockpier-seats/state`。保持服务运行，固定地址为 `http://127.0.0.1:7319/s/demo/seats` |
+| 已有常驻环境 | 生成时加入 `--install --room demo`。相同定义可复用，有冲突时保留原服务。需要先启动 `python -m mockpier host` |
+
+**看清结果范围。** `PASS` 表示沙箱满足所写用例。只给接口文档、只检查状态码、仍有固定应答或未定规则时，`design` 返回 `REVIEW`，保留草稿，不自动安装或生成交付包。`FAIL` 会标出首个失败步骤。手动导出和 `pack` 不执行这套验收。外部系统要单独核对。
+
+也可以试 [部分退款](examples/checkout.design.json) 和 [审批驳回重提](examples/approval.design.json)。运行 `python -m mockpier demo` 能看到同一条回调发三次，两个示例商户都返回成功，其中一个却多发了两份权益。[复跑和实测记录](docs/validation.md)
+
+## 用浏览器操作
 
 ![同一个支付事件投递 3 次，示例客户端只写入 1 次](docs/console-zh.jpg)
 
@@ -65,7 +88,7 @@ python -m mockpier check --junit checks.xml
 python -m mockpier check --case examples/late-payment.json --json evidence.json
 ```
 
-需要保留数据时，用 `python -m mockpier serve --db lab.sqlite` 启动，再打开工作台。默认关闭程序后清空数据。接入支持 MCP 的客户端时，打开「接入指南」复制配置。
+Windows 需要持续保留记录时可双击 `host.cmd`。保持该进程运行。使用 `python -m mockpier mcp --print-config` 生成临时沙箱配置，追加 `--port 7319` 可接入已启动的常驻环境。
 
 ## 使用范围
 
