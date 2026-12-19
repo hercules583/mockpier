@@ -1,0 +1,25 @@
+{
+  "name": "Document review", "slug": "approval",
+  "flows": {
+    "/submissions": {
+      "key": "ticket", "sample": {"ticket":"D1","pages":8},
+      "required": {"ticket":"string","pages":"positive"},
+      "initial": "submitted",
+      "states": {"submitted":["approved","rejected"],"rejected":["submitted"],"approved":[]},
+      "actions": [{"method":"POST","path":"/submissions/{id}/resubmit","to":"submitted"}],
+      "response": {"ticket":"{{id}}","result":"{{state}}","pages":"{{input.pages}}"}
+    }
+  },
+  "tests": [{
+    "name": "Return for correction, resubmit and approve before a stale rejection arrives",
+    "steps": [
+      {"request":["POST","/submissions"],"body":{"ticket":"D7","pages":2},"expect":{"code":201}},
+      {"op":"transition","args":{"id":"D7","state":"rejected","delay":3600}},
+      {"request":["POST","/submissions/D7/resubmit"],"expect":{"code":200,"body.result":"submitted"}},
+      {"op":"transition","args":{"id":"D7","state":"approved"}},
+      {"op":"advance","args":{"seconds":3601}},
+      {"expect":{"client.D7.state":"approved","metrics.ignored":1}},
+      {"request":["POST","/submissions/D7/resubmit"],"expect":{"code":409}}
+    ]
+  }]
+}

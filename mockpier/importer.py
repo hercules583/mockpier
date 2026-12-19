@@ -32,6 +32,16 @@ def read_document(path):
     return text
 
 
+def resource_name(path, slug, taken):
+    stem = re.sub(r"[^A-Za-z0-9]+", "-", path.strip("/")).strip("-")[:54] or "resource"
+    alias = stem
+    index = 2
+    while alias == slug or alias in taken:
+        alias = f"{stem}-{index}"
+        index += 1
+    return alias
+
+
 def draft(source, slug="partner", bind=True):
     """Do not copy hosts, credentials, descriptions, or example values into the draft."""
     if isinstance(source, str):
@@ -116,23 +126,35 @@ def draft(source, slug="partner", bind=True):
                            "body": example(ok[1]) if ok[1] else {"ok": True}})
     require(routes, "No routes found. Paste OpenAPI JSON or METHOD /path lines")
     spec = {"slug": slug, "name": slug.replace("-", " ").title(), "routes": routes}
-    # Promote one unambiguous REST collection. Static mode is always available.
+    # Bind every supported flat POST/GET-by-ID pair. Business rules remain explicit.
     pairs = [(a, b) for a in routes for b in routes if a["method"] == "POST"
              and b["method"] == "GET" and "{" not in a["path"]
              and re.fullmatch(re.escape(a["path"]) + r"/\{[\w-]+\}", b["path"])]
-    if pairs and bind:
-        create, read = pairs[0]
+    for index, (create, read) in enumerate(pairs if bind else []):
+        if index == 0:
+            resource = spec
+        else:
+            alias = resource_name(create["path"], spec["slug"], spec.get("resources", {}))
+            resource = {"slug": alias, "name": alias.replace("-", " ").title()}
+            spec.setdefault("resources", {})[alias] = resource
         fields = create["required"]
         sample = copy.deepcopy(create["sample"])
         require(isinstance(sample, dict), "Use static mode for array request bodies")
-        key = next((k for k, v in sample.items() if k.lower().endswith("id") and isinstance(v, str)), None)
+        path_id = read["path"].split("/")[-1][1:-1]
+        candidates = [k for k, v in sample.items() if k.lower().endswith("id") and isinstance(v, str)]
+        key = next((k for k in (path_id, "id") if k in candidates), None)
+        if not key and len(candidates) == 1 and path_id == "id":
+            key = candidates[0]
         if not key:
-            key = "sandbox_id" if "id" in sample else "id"
+            key = path_id if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", path_id) else "id"
+            if key in sample:
+                key = "sandbox_id"
+                require(key not in sample, "Ambiguous ID fields. Review the request key")
             warnings.add("Added a synthetic ID. Check the request key before publishing")
         sample[key] = "TEST-001"
         for k in fields:
             sample.setdefault(k, "sample")
-        spec.update(create=create["path"], read=create["path"] + "/{id}", key=key, required=fields,
+        resource.update(create=create["path"], read=create["path"] + "/{id}", key=key, required=fields,
                     sample=sample, created_status=create["status"] if create["status"] != 204 else 201,
                     initial="pending", states={"pending": ["succeeded", "failed"], "succeeded": [], "failed": []})
         pattern = read["body"]
@@ -144,9 +166,13 @@ def draft(source, slug="partner", bind=True):
                     pattern[k] = "{{state}}"
                 elif k in sample:
                     pattern[k] = "{{input." + k + "}}"
-            spec["response"] = pattern
+            resource["response"] = pattern
         routes.remove(create)
         routes.remove(read)
-        warnings.add("One POST/GET pair linked. Review its key, states and response")
+        warnings.add(f'{create["path"]} uses {key}. Confirm states and responses')
+    if "resources" in spec:
+        warnings.add("Independent resources. Declare parent IDs and amount constraints explicitly in links")
+    if routes:
+        warnings.add(f"{len(routes)} route(s) return static samples")
     warnings.add("Generated placeholders only. Verify types, values, errors and authentication")
     return {"spec": validate(spec), "warnings": sorted(warnings)}

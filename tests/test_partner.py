@@ -140,5 +140,5 @@ with Server(0,Store(specs)) as server:
             self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_packaged_launchers_match_repository(self):
-        for file in ("start.cmd", "start.py", "LICENSE"):
+        for file in ("start.cmd", "host.cmd", "start.py", "LICENSE"):
             self.assertEqual((ROOT/file).read_bytes(), (ROOT/"mockpier/kit"/file).read_bytes())

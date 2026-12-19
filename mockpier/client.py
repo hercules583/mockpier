@@ -1,5 +1,6 @@
 """Python SDK. Use one room per test run, shared by your client and its controller."""
 import http.client
+from contextlib import contextmanager
 from .contract import pack, unpack, ident, require, Problem
 
 
@@ -47,11 +48,25 @@ class Client:
     def service_data(self):
         return self.snapshot()["services"][self.service]
 
-    def transition(self, record_id, state, *, delay=0, copies=1):
-        return self.command("transition", id=record_id, state=state, delay=delay, copies=copies)
+    def transition(self, record_id, state, *, delay=0, copies=1, resource=None):
+        return self.command("transition", id=record_id, state=state, delay=delay, copies=copies, resource=resource)
 
     def advance(self, seconds):
         return self.command("advance", seconds=seconds)
 
     def seed(self, state, count=1, **fields):
         return self.command("seed", groups=[{"state": state, "count": count, "set": fields}])["records"]
+
+    def fork(self, ttl=3600):
+        """Create a clean, time-limited room with these contracts and no external sink."""
+        result = self.command("fork", ttl=ttl)
+        return Client(result["room"], self.service, self.port)
+
+    @contextmanager
+    def isolated(self, ttl=3600):
+        """Clean up immediately. The real-time TTL covers crashed test processes."""
+        child = self.fork(ttl)
+        try:
+            yield child
+        finally:
+            child.command("remove", confirm=child.room)

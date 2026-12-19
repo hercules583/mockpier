@@ -10,6 +10,7 @@ from .contract import validate
 ROOT = Path(__file__).parent
 FILES = ["__init__.py", "__main__.py", "contract.py", "engine.py", "store.py", "importer.py",
          "bundle.py", "hooks.py", "server.py", "client.py", "runner.py", "mcp.py",
+         "runtime.py", "agent.py", "evidence.py", "host.py", "design.py",
          "static/index.html", "static/app.js", "static/style.css", "static/mark.svg"]
 
 
@@ -25,6 +26,8 @@ def requests_for(spec):
         yield "GET", spec["read"].replace("{id}", key), None
         for a in spec["actions"]:
             yield a["method"], a["path"].replace("{id}", key), {}
+    for child in spec.get("resources", {}).values():
+        yield from requests_for(child)
     for r in spec["routes"]:
         yield r["method"], re.sub(r"\{[^{}]+\}", "sample", r["path"]), r.get("sample", {})
 
@@ -45,7 +48,7 @@ def collection(spec):
     }
 
 
-def kit(spec):
+def kit(spec, cases=()):
     spec = validate(spec)
     slug = spec["slug"]
     output = io.BytesIO()
@@ -54,18 +57,27 @@ def kit(spec):
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as z:
         for name in FILES:
             z.writestr("mockpier/" + name, (ROOT / name).read_bytes())
-        for name in ("start.py", "start.cmd", "LICENSE"):
+        for name in ("start.py", "start.cmd", "host.cmd", "LICENSE"):
             z.writestr("mockpier/kit/" + name, (ROOT / "kit" / name).read_bytes())
             z.writestr(name, (ROOT / "kit" / name).read_bytes())
         z.writestr("mockpier/templates/" + slug + ".json", contract)
         z.writestr("postman_collection.json", pretty(collection(spec)))
         z.writestr("CONTRACT.sha256", digest + "  mockpier/templates/" + slug + ".json\n")
+        if cases:
+            lines = ["Synthetic acceptance scenarios / 合成数据验收用例"]
+            for index, case in enumerate(cases, 1):
+                filename = f"cases/{index:02}.json"
+                z.writestr(filename, pretty({"service": slug, **case}))
+                lines.extend(["", case["name"], f"python -m mockpier check --local --case {filename}"])
+            z.writestr("REPLAY.txt", ("\n".join(lines) + "\n").encode("utf-8-sig"))
         first = list(requests_for(spec))[0]
         z.writestr("START-HERE.txt", f"""MockPier  /  {slug}
 Local API sandbox  ·  本地联调环境
 
 1. 解压。电脑需有 Python 3.10 或以上版本，运行时不需要安装任何第三方库。
    Windows 双击 start.cmd，macOS / Linux 执行 python3 start.py。
+   要长期运行，可执行 python -m mockpier host --data ./state，Windows 也可双击 host.cmd。
+   请选择一种启动方式。同一台电脑上不同交付包请用不同的数据目录和端口。
 2. 控制台 http://127.0.0.1:7319 。切换到中文后，先试发请求。
 3. 将测试客户端的服务地址改成 http://127.0.0.1:7319/s/demo/{slug}
    第一个请求为 {first[0]} {first[1]}。可以直接导入 postman_collection.json。

@@ -139,6 +139,35 @@ def validate(spec):
         register(r.get("method"), r.get("path"))
         number(r.get("status", 200), 200, 599)
         check_schema(r.get("required", {}))
+    extras = spec.get("resources", {})
+    require(isinstance(extras, dict) and len(extras) <= 12, "Up to 12 additional resources")
+    for alias, child in extras.items():
+        ident(alias, "resource")
+        require("create" in spec and isinstance(child, dict) and "create" in child
+                and not child.get("resources") and not child.get("routes") and not child.get("links"),
+                "Additional resources must be flat create/read pairs, with optional actions")
+        require(child.get("slug") == alias and alias != spec["slug"], "Use a distinct slug matching the resource")
+        child = extras[alias] = validate(child)
+        register("POST", child["create"])
+        register("GET", child["read"])
+        for action in child["actions"]:
+            register(action["method"], action["path"])
+    links = spec.get("links", {})
+    require(isinstance(links, dict) and set(links) <= set(extras), "Link to an existing resource")
+    for alias, rule in links.items():
+        child = extras[alias]
+        require(isinstance(rule, dict) and set(rule) <= {"field", "states", "amount", "limit", "exclude"},
+                "Unsupported link property")
+        field = ident(rule.get("field"), "parent ID field")
+        require(field != child["key"] and field in child["sample"], "Specify the parent ID in the child sample")
+        for key, target in (("states", spec), ("exclude", child)):
+            values = rule.get(key, [])
+            require(isinstance(values, list) and all(isinstance(v, str) and v in target["states"] for v in values),
+                    "Unknown link state")
+        if "amount" in rule or "limit" in rule:
+            for k, target in (("amount", child), ("limit", spec)):
+                value = target["sample"].get(ident(rule.get(k), k))
+                require(type(value) is int and value > 0, "Use positive integer samples for linked amounts")
     routes.sort(key=lambda r: r["path"].count("{"))
     return spec
 

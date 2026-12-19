@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from . import __version__
 from .bundle import collection, kit
 from .contract import Problem, ident, pack, require, unpack
 from .engine import pick
@@ -88,6 +89,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(200, (STATIC / asset).read_bytes(), MIME[asset])
         if path == "/health" and method == "GET":
             return self.reply(200, {"ok": True, "simulation": True})
+        if path == "/ready" and method == "GET":
+            ready = store.ready()
+            return self.reply(200 if ready else 503, {"mockpier": __version__, "ready": ready,
+                                                      "persistent": store.persistent})
         route = re.fullmatch(r"/s/([^/]+)/([^/]+)(/.*)", path)
         if route:
             name, slug, target = route.groups()
@@ -117,17 +122,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
                           "metrics": s["metrics"], "trail": s["trail"],
                           "records": [{"id": i, "provider": ob["state"], "version": ob["version"],
                                        "example_client": s["client"].get(i)} for i, ob in s["items"].items()]}
+                report["resources"] = {alias: {"metrics": child["metrics"], "trail": child["trail"]}
+                                       for alias, child in s.get("resources", {}).items()}
                 return self.reply(200, report, JSON, f"{key}-{name}-trace.json")
             raise Problem("Unknown export", 404)
         require(method == "POST" and op and not key, "Invalid operation", 405)
         require(self.headers.get("X-MockPier") == "local", "Missing X-MockPier: local", 403)
         data = self.read_body()
         if op == "import":
-            return self.reply(200, draft(data.get("source"), data.get("slug", "partner"), data.get("bind", True)))
+            source = data.get("source")
+            if isinstance(source, str) and source.lstrip().startswith("{"):
+                source = unpack(source)
+            if isinstance(source, dict) and "flows" in source:
+                from .design import compile_brief
+                spec = compile_brief(source)
+                return self.reply(200, {"spec": spec, "warnings": [
+                    "Business tests are not run in the editor. Use mockpier design for acceptance checks.",
+                    *source.get("questions", [])]})
+            return self.reply(200, draft(source, data.get("slug", "partner"), data.get("bind", True)))
         if op in ("check", "case"):
             from .runner import check, regression_case
             service = pick(store.snapshot(name), ident(data.get("service")))
             spec = service["spec"]
+            require(op != "case" or not data.get("resource"), "Child records require a multi-resource case")
             case = regression_case(service, ident(data.get("id"))) if op == "case" else None
             require(self.server.check_lock.acquire(blocking=False), "Check already running", 409)
             try:

@@ -1,11 +1,12 @@
 """Black-box smoke tests and portable JSON test journeys with JUnit output."""
+import re
 import time
 import uuid
 import xml.etree.ElementTree as ET
 
 from .client import Client
 from .bundle import requests_for
-from .contract import Problem, require, METHODS
+from .contract import DEFAULT_RESPONSE, METHODS, Problem, match, require, valid_path
 
 SAFE_COMMANDS = ("transition", "advance", "resend", "sync", "rule", "seed", "reject", "fault")
 
@@ -22,20 +23,73 @@ def expect(actual, expected):
         require(type(value) is type(data) and value == data, f"{path}: expected {value!r}, got {data!r}")
 
 
-def execute(client, steps):
+def route_kind(spec, method, path):
+    """A misspelled route and a missing record both return 404 over HTTP."""
+    require(valid_path(path) and "{" not in path, "Use a concrete, relative contract path")
+    if any(r["method"] == method and r["path"] == path for r in spec["routes"]):
+        return "static", None
+    for resource in [spec, *spec.get("resources", {}).values()]:
+        if method == "POST" and path == resource.get("create"):
+            return "create", resource
+        if method == "GET" and "read" in resource and match(resource["read"], path) is not None:
+            return "read", resource
+        if any(a["method"] == method and match(a["path"], path) is not None for a in resource["actions"]):
+            return "action", resource
+    if any(r["method"] == method and match(r["path"], path) is not None for r in spec["routes"]):
+        return "static", None
+    raise Problem(f"Undeclared route {method} {path}. Check the method and path before asserting its status")
+
+
+def observed_field(resource, expected):
+    """Literal labels, HTTP codes and null placeholders are not business observations."""
+    def dynamic(node):
+        if isinstance(node, dict):
+            return any(dynamic(v) for v in node.values())
+        if isinstance(node, list):
+            return any(dynamic(v) for v in node)
+        return isinstance(node, str) and bool(re.fullmatch(r"\{\{(?:state|version|id|input(?:\.[\w.-]+)?)\}\}", node))
+
+    def dynamic_path(node, parts):
+        for part in parts:
+            if isinstance(node, str) and dynamic(node):
+                return True
+            if not isinstance(node, dict) or part not in node:
+                return False
+            node = node[part]
+        return dynamic(node)
+
+    templates = [resource.get("response", DEFAULT_RESPONSE), *resource.get("variants", {}).values()]
+    return any(value is not None and (k == "body" or k.startswith("body."))
+               and all(dynamic_path(t, k.split(".")[1:]) for t in templates)
+               for k, value in expected.items())
+
+
+def execute(client, steps, spec=None, started_at=None):
     require(isinstance(steps, list) and 1 <= len(steps) <= 100, "Provide 1-100 test steps")
+    if spec is None:
+        spec = client.service_data()["spec"]
     checks = []
+    seen_dynamic = False
     for i, step in enumerate(steps):
         started = time.monotonic()
+        require(isinstance(step, dict), "Each step must be an object")
         label = step.get("name", f"Step {i+1}")
+        require(isinstance(label, str), "Step name must be text")
         item = {"name": label, "ok": True}
+        observed = False
         try:
             if "request" in step:
+                require("op" not in step, "Use either request or op in each step")
                 method, path = step["request"]
                 require(method in METHODS, "Unsupported HTTP method")
+                kind, resource = route_kind(spec, method, path)
+                item.update(route=kind, method=method, path=path)
                 code, body = client.api(method, path, step.get("body"), step.get("key"))
                 item["status"] = code
                 expect({"code": code, "body": body}, step.get("expect"))
+                if kind != "static" and 200 <= code < 300:
+                    seen_dynamic = True
+                    observed = observed_field(resource, step["expect"])
             elif "op" in step:
                 require(step["op"] in SAFE_COMMANDS, "Unsupported test action")
                 result = client.command(step["op"], **step.get("args", {}))
@@ -43,6 +97,11 @@ def execute(client, steps):
                     expect(result, step["expect"])
             else:
                 expect(client.service_data(), step.get("expect"))
+                observed = seen_dynamic and any(
+                    re.match(r"^(?:resources\.[^.]+\.)?(?:items|client)\.[^.]+\.", k) and v is not None
+                    for k, v in step["expect"].items())
+            if observed and started_at is not None:
+                item["observation_ms"] = round((time.monotonic() - started_at) * 1000, 2)
         except (Problem, ValueError, TypeError, KeyError, OSError) as exc:
             item.update(ok=False, message=str(exc))
         item["ms"] = round((time.monotonic() - started)*1000, 1)
@@ -83,17 +142,50 @@ def smoke_steps(spec):
              "expect": {"metrics.sent": 3, "metrics.ignored": 2, f"client.{key}.writes": 1,
                         f"client.{key}.state": targets[0]}},
         ])
+    for alias, resource in [(None, spec), *spec.get("resources", {}).items()]:
+        sample = dict(resource["sample"])
+        rid = sample[resource["key"]]
+        prefix = resource["create"]
+        if alias:
+            link = spec.get("links", {}).get(alias)
+            if link:
+                sample[link["field"]] = key
+            lookup = resource["read"].replace("{id}", rid)
+            initial = resource["initial"]
+            steps.extend([
+                {"name": f"Create {prefix}", "request": ["POST", prefix], "body": sample,
+                 "expect": {"code": resource.get("created_status", 201)}},
+                {"name": f"Read back {prefix}", "request": ["GET", lookup],
+                 "expect": {"code": 200}},
+                {"name": f"Stored {prefix} input",
+                 "expect": {f"resources.{alias}.items.{rid}.input": sample}},
+            ])
+            dest = resource["states"][initial]
+            if dest:
+                steps.append({"name": f"Transition {prefix}", "op": "transition",
+                              "args": {"resource": alias, "id": rid, "state": dest[0]}})
+                steps.append({"name": f"Check {prefix} state",
+                              "expect": {f"resources.{alias}.items.{rid}.state": dest[0]}})
+        missing = "missing" if rid != "missing" else "absent"
+        steps.append({"name": f"Unknown ID on {prefix}",
+                      "request": ["GET", resource["read"].replace("{id}", missing)], "expect": {"code": 404}})
     return steps
 
 
-def check(port, spec, steps=None, keep=False):
+def check(port, spec, steps=None, keep=False, *, started_at=None):
     client = Client("check-" + uuid.uuid4().hex[:12], spec["slug"], port)
     snap = client.snapshot()
     require(not snap["external"], "Checks must use an isolated receiver")
     try:
         if spec["slug"] not in snap["services"]:
             client.command("install", spec=spec)
-        result = execute(client, smoke_steps(spec) if steps is None else steps)
+        else:
+            require(snap["services"][spec["slug"]]["spec"] == spec,
+                    "Saved contract differs from startup template. Use check --spec with the saved contract.")
+        result = execute(client, smoke_steps(spec) if steps is None else steps, spec,
+                         started_at if steps is not None else None)
+        result.update(scope="sandbox", application_tested=False, kind="smoke" if steps is None else "case",
+                      static_routes=[r["method"] + " " + r["path"] for r in spec["routes"]])
         result["trail"] = client.service_data()["trail"]
         result["retained"] = keep
         return result
@@ -103,7 +195,7 @@ def check(port, spec, steps=None, keep=False):
 
 
 def junit(reports):
-    suite = ET.Element("testsuite", name="mockpier", tests=str(sum(len(r["checks"]) for r in reports)),
+    suite = ET.Element("testsuite", name="mockpier.sandbox", tests=str(sum(len(r["checks"]) for r in reports)),
                        failures=str(sum(not r["ok"] for r in reports)))
     for report in reports:
         for c in report["checks"]:

@@ -39,7 +39,7 @@ python -m mockpier pack invoice.json --out invoice-kit.zip
 
 Use a UTF-8 terminal for redirection. Older Windows PowerShell versions may save redirected output as UTF-16. The dashboard avoids this step. ZIP export refuses to overwrite a file. Each generated kit includes a new copy of this runtime, so review the sender and source before running code.
 
-OpenAPI 3 JSON and Swagger 2 JSON use a subset of body schemas, first numeric 2xx responses and local references. The importer creates synthetic field values and promotes the first POST collection plus GET-by-ID pair to a state machine. Remaining routes use static responses. `--static` disables promotion. No live provider calls are made.
+OpenAPI 3 JSON and Swagger 2 JSON use a subset of body schemas, first numeric 2xx responses and local references. The importer creates synthetic field values and binds each supported flat POST collection and GET-by-ID pair to a separate state machine. Inspect ID choices, especially foreign keys. Parent constraints are explicit. Remaining routes use static responses. `--static` disables promotion. No live provider calls are made.
 
 Markdown and plain text may contain a fenced JSON block or lines such as `POST /invoices`. Optional CLI support for YAML and text-based PDFs uses `python -m pip install ".[importers]"`. Only endpoint patterns and fenced JSON are recognized in document text. No image OCR, general language model, nested security schemes, multipart, streaming, remote references or automatic inference of business rules. Large definitions should be split by domain.
 
@@ -72,7 +72,7 @@ Save this JSON in its own directory or paste it into **Partner kits → Review a
 - Required input types are `string`, `positive` (integer greater than zero), `integer`, `number`, `boolean`, `array`, `object` and `any` (non-null). The input is a JSON object. Other fields are accepted. Validation errors return 422. Unknown records and routes return 404. Templates do not validate a complete JSON Schema.
 - `response` maps the creation and lookup result. `created_status` defaults to 201. `variants` can replace the response for selected states. A placeholder must be the **entire** string. Values keep their JSON types. Paths use dot notation and missing values become null. No code is evaluated. `{{input}}` contains submitted fields, `{{id}}` the identifier, `{{state}}` the state and `{{version}}` a monotonically increasing version. `{{path.name}}` is available for named static path parameters.
 - A service may consist of `slug`, `name` and `routes` alone. Each route specifies `method`, `path`, optional `required`, `sample`, `status` and `body`. Static paths take priority over parameterized reads. Methods are GET, POST, PUT, PATCH and DELETE. Query strings are ignored.
-- Clients may set `Idempotency-Key` for mutations. The first successful response for that key is cached per room and service. A different request under the same key returns 409. Capacity is 500 keys. Use unique IDs.
+- Clients may set `Idempotency-Key` for mutations. The first successful response for that key is cached per room, service and resource. A different request under the same key returns 409. Capacity is 500 keys. Use unique IDs.
 - The selected service definition is exported as written, including any examples you add. Check for sensitive fields, test secrets, internal names and real URLs before distributing. The checksum verifies file consistency, not sender identity.
 
 ## Control API
@@ -94,6 +94,7 @@ Submit JSON via `POST /api/{room}/{operation}` with `X-MockPier: local` and `Con
 | `install` | `spec` | Add a validated, uniquely named contract in one room. |
 | `case` | `service`, `id` | Rebuild 1–32 transitions of an API-created record with the contract sample, then check it in an isolated room. Returns `case` and `result`. |
 | `check` | `service` | Run isolated smoke checks against the local simulator and sample client. |
+| `fork` | `service`, optional `ttl` | New temporary room with the source contracts. No records, faults, pending jobs or callback destination are copied. |
 | `remove` | `confirm` equal to the room name | Delete an entire test room and queued jobs. A delivery already in progress cannot be recalled. |
 
 `GET /api/{room}` returns a snapshot including input data. Download the current kit, contract, Postman collection or activity report with `GET /api/{room}/{kit|spec|postman|report}/{service}`. Reports omit original request bodies but contain paths and IDs. Review before sharing.
@@ -127,20 +128,49 @@ Run `python -m mockpier check --case examples/late-payment.json --keep --junit c
 
 The [Python example](../examples/automation.py) shows where to plug in a Playwright checkout action. A browser can drive your UI while the Python client controls the sandbox. Set the application's test provider URL in advance.
 
-For an MCP client with stdio support, set its working directory to the project root or install the local project first. Start the HTTP service separately. Adjust the port and room in your client configuration.
+## Connect an agent
 
-```json
-{
-  "mcpServers": {
-    "mockpier": {
-      "command": "python",
-      "args": ["-m", "mockpier", "mcp", "--room", "ci", "--service", "pay"]
-    }
-  }
-}
+Run `python -m mockpier mcp --print-config` in the checkout. Copy the generated JSON into a compatible stdio client. The absolute command works from a different current directory. Use `--templates path/to/templates --service seats` for a custom sandbox. Without a port, the MCP process owns an in-memory loopback server that ends when stdin closes. **Migration from 0.1** — specify `--port 7319` to keep using an existing server. An unavailable explicit port never creates a substitute.
+
+Tools are `inspect`, `request`, `seed`, `transition`, `advance`, `fault`, `rule`, `check` and `replay`. The client is scoped to one service and room. Use `request` with a concrete relative path only. Choose a child with `resource` on state, fixture or fault operations. The `replay` tool handles a primary record. For linked scenarios use a full case. Inspect results can include sample records.
+
+## Persistent host
+
+Run `python -m mockpier host` in its own terminal on the test machine. It binds to 127.0.0.1 on port 7319 and uses `~/.mockpier/state.sqlite`. On Windows `host.cmd` uses a separate `.mockpier-state` directory beside the launcher. Supply `--data path` and `--port N` to separate hosts. The host remains in the foreground. Keep the process alive independently of your agent. [An optional systemd user unit](../deploy/mockpier.service) assumes a checkout under `~/mockpier` and Python 3.10+ at `/usr/bin/python3`. Adjust paths first. No service manager is installed automatically.
+
+1. Wait for `python -m mockpier status --wait 10` and verify `persistent: true`. `GET /ready` checks the scheduler and database. `GET /health` only indicates that the HTTP process is up.
+2. Run `python -m mockpier design examples/seats.design.json --out .mockpier-run --install`. A matching definition is reused without resetting data. A conflicting slug or external delivery room is rejected. A fresh DB uses startup templates for new rooms. Existing rooms keep their own installed definitions.
+3. Use `http://127.0.0.1:7319/s/demo/seats` as the base URL. For isolated test workers use the Python example below or `python -m mockpier fork --room demo --service seats --ttl 900`. The returned base URL is specific to the worker. Only use an isolated URL for the duration of that test.
+4. Restart with the same data directory and delivery settings. Pending deliveries resume. Receivers must deduplicate repeated deliveries. The process lock prevents a second MockPier host using the same local DB. Avoid network filesystems.
+
+```python
+from mockpier.client import Client
+
+with Client("demo", "seats").isolated(ttl=900) as run:
+    code, workshop = run.api("POST", "/workshops", {"workshop_id":"W1", "capacity":6})
+    assert code == 201
+    assert run.api("POST", "/workshops/W1/open")[1]["status"] == "open"
 ```
 
-Tools are `inspect`, `seed`, `transition`, `advance`, `fault`, `rule` and `check`. They cannot change the configured destination. Use synthetic data because tool results can include sample data and record fields.
+An isolated room copies the source's definitions, starts empty and uses the example receiver. On context exit it is removed. A crashed worker leaves a lease expiring after 1–86400 wall-clock seconds. Fast-forward has no effect on leases. Expired worker URLs return 410. Regular rooms are retained. Hosts are local and unauthenticated.
+
+## Verify a business counter
+
+Start the independent example receiver in the signed webhook section with a disposable secret. Run the following in a second shell with the same test secret. This command starts its own temporary provider.
+
+```sh
+python -m mockpier verify --sink http://127.0.0.1:9000/hook --observe "http://127.0.0.1:9000/orders/{id}" --field writes --json -
+```
+
+For a compatible test application, provide a local test webhook and a read-only endpoint returning an integer, including zero before the first delivery. The probe reads the counter, creates one synthetic record, sends the same signed event three times, checks delivery, waits 300 ms by default and reads the counter again. It expects a delta of one. Options include `--id`, `--spec`, `--state`, `--copies` and `--settle-ms`. Use a fresh disposable ID and an appropriate observation window. A test application can record test data. Neither a success nor a failure can prove what will happen after that window. Exit codes for a valid probe are 0 for a match, 1 for a mismatch and 2 for an unavailable observation or incomplete delivery.
+
+## Design briefs
+
+Use [a single resource](../examples/approval.design.json), [tiered refunds](../examples/checkout.design.json) or [workshop seats](../examples/seats.design.json). Run `python -m mockpier design FILE --out NEW_FOLDER`. Replace FILE with `-` for UTF-8 JSON on stdin. To review an import with explicit overrides, use `python -m mockpier design examples/checkout.openapi.json --brief examples/checkout.design.json --out .mockpier-review`. An import remains REVIEW until you validate the generated fields and use the reviewed contract and cases as input.
+
+The first entry in `flows` is the primary POST path. Further entries describe up to 12 related collections at the same base URL. The default read path is the create path plus `/{id}`. A child `link.field` references the primary ID. Active rows require a parent in one of the optional `link.states`. The sum of positive integer `link.amount` fields per parent in that child collection may not exceed the parent's `link.limit` field. Rows in `link.exclude` states do not consume the limit. Validation is transactional. Each child has separate state, fault, idempotency and delivery data. Pass its alias to `transition` as `resource`.
+
+Supply `tests` as named lists of steps. Use `questions` for unresolved decisions. `design` records the first successful assertion on a dynamically bound response or subsequent stored field after a successful stateful API call. The time includes parsing and smoke checks and excludes writing the brief. Every acceptance scenario needs an observation. A mismatched assertion or undeclared route fails (exit 1). Unresolved questions, missing business evidence, static routes or import warnings leave a draft (exit 2). Passing cases (exit 0) are included in the ZIP together with replay commands. Inspect all brief data before sharing. A pass covers the assertions supplied and says nothing about omitted requirements. The manual pack command and dashboard exports do not run the design gate.
 
 ## Operational limits
 

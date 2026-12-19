@@ -12,3 +12,8 @@ dist/
 .env
 .openai/
 .private/
+
+# Local sandboxes and generated examples
+.mockpier/
+*.sqlite.lock
+.mockpier-*/

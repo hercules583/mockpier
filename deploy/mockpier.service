@@ -1,0 +1,16 @@
+[Unit]
+Description=MockPier persistent local test API
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/mockpier
+ExecStart=/usr/bin/python3 -m mockpier host --port 7319 --data %h/.local/share/mockpier
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target
