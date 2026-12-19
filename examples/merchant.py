@@ -4,6 +4,7 @@ import hmac
 import http.server
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -17,6 +18,19 @@ class Merchant(http.server.BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+    def do_GET(self):
+        match = re.fullmatch(r"/orders/([A-Za-z0-9_-]+)", self.path)
+        if not match:
+            return self.end(404)
+        with self.server.lock:
+            state = self.server.ledger.get(match[1], {"writes": 0})
+            raw = json.dumps(state).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
 
     def do_POST(self):
         if self.path != "/hook":

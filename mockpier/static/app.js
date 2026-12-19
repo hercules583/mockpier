@@ -23,7 +23,7 @@ const icons={
 }
 const icon=k=>k?`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${Object.hasOwn(icons,k)?icons[k]:icons.stack}"/></svg>`:''
 let zh=(localStorage.mpLang||navigator.language).startsWith('zh')
-let room='demo',slug='pay',tab='home',selected='',doc,svc,spec,toastId,working=false
+let room='demo',slug='pay',resource='',tab='home',selected='',doc,svc,spec,toastId,working=false
 const t=(a,b)=>zh?a:b
 const label=c=>zh&&c.zh?c.zh:c.name
 const url=()=>'/api/'+room
@@ -57,7 +57,27 @@ async function api(path,body){
   if(!r.ok)throw Error(data.error||r.status)
   return data
 }
-const cmd=(op,data={})=>api(url()+'/'+op,{service:slug,...data})
+const cmd=(op,data={})=>api(url()+'/'+op,{service:slug,...(resource?{resource}:{}),...data})
+const parentRef=()=>doc.services[slug].spec.links?.[resource]
+function sampleBody(){
+  const body={...spec.sample},ref=parentRef()
+  if(ref){
+    const candidate=Object.values(doc.services[slug].items).reverse().find(x=>!ref.states?.length||ref.states.includes(x.state))
+    if(candidate)body[ref.field]=candidate.id
+  }
+  return body
+}
+function resourceMenu(){
+  const service=doc.services[slug],children=Object.keys(service.resources||{})
+  if(!children.length||tab==='package')return ''
+  const names=['',...children].map(key=>{
+    const item=key?service.resources[key]:service
+    return btn('resource',item.spec.create+' · '+Object.keys(item.items).length,'',key===resource?'light':'flat',key)
+  }).join('')
+  const ref=parentRef()
+  return '<div class="card pad col"><div class="row">'+names+'</div>'+
+    (ref?note(t('关联主记录字段 ','Parent ID field ')+ref.field+' · '+service.spec.create+' '+(ref.states||[]).join('/')):'')+'</div>'
+}
 async function call(method,path,body){
   if(!/^\/[a-zA-Z0-9_.~{}\/-]+$/.test(path)||path.split('/').includes('..'))throw Error(t('请使用相对路径','Use a relative route'))
   const res=await fetch(endpoint()+path,{method,headers:{'Content-Type':'application/json'},body:method==='GET'?undefined:JSON.stringify(body)})
@@ -71,7 +91,9 @@ function dialog(title,html){
 async function load(){
   doc=await api(url())
   if(!Object.hasOwn(doc.services,slug))slug=Object.hasOwn(doc.services,'pay')?'pay':Object.keys(doc.services)[0]
-  svc=doc.services[slug];spec=svc.spec
+  if(!Object.hasOwn(doc.services[slug].resources||{},resource)||tab==='package')resource=''
+  svc=resource?doc.services[slug].resources[resource]:doc.services[slug]
+  spec=svc.spec
   if(!Object.hasOwn(svc.items,selected))selected=Object.keys(svc.items).at(-1)||''
 }
 async function refresh(){await load();paint()}
@@ -81,10 +103,10 @@ function paint(){
   $('nav').innerHTML=Object.entries(nav).map(([id,name])=>btn('tab',name,id,id===tab?'on':'',id)).join('')
   $('services').innerHTML=`<div class="sideTitle">${t('模拟服务','Services')}<span>${Object.keys(doc.services).length}</span></div>`+
     Object.entries(doc.services).map(([id,s])=>`<button type="button" data-action="switch" data-arg="${esc(id)}" class="${id===slug?'on':''}"><span class="svcIcon">${icon(id)}</span>${esc(label(s.spec))}</button>`).join('')+btn('tab',t('添加服务','Add service'),'plus','','package')
-  $('foot').innerHTML=`<div><i class="dot"></i>${t('仅本机运行','Local only')}</div>MockPier · v0.1.0`
+  $('foot').innerHTML=`<div><i class="dot"></i>${t('仅本机运行','Local only')}</div>MockPier · ${doc.persistent?t('已持久化','Persistent'):t('临时运行','Temporary')}`
   $('bar').innerHTML=`<button id="menu" data-action="menu" aria-label="Menu">${icon('logs')}</button><b>${nav[tab]}</b><span class="crumb">/</span><span class="crumb">${esc(label(spec))}</span><div class="spacer"></div>${btn('clock','+'+doc.offset+'s','time','flat clock')}<div class="sep"></div>${btn('room',room,'stack','room')}${btn('lang',zh?'EN':'中文','','flat')}${btn('refresh','↻','','flat')}`
   const page=({home:homePage,lab:labPage,data:dataPage,package:kitPage,logs:logPage,code:codePage})[tab]
-  $('page').innerHTML=`<div class="stack">${doc.external?note(t('本空间已对接外部本机接收端。HTTP 应答只代表投递结果，请在你的业务系统核对最终状态。','Local receiver connected. Verify business outcomes in your client.')):''}${page()}</div>`
+  $('page').innerHTML=`<div class="stack">${doc.external?note(t('本空间已对接外部本机接收端。HTTP 应答只代表投递结果，请在你的业务系统核对最终状态。','Local receiver connected. Verify business outcomes in your client.')):''}${resourceMenu()}${page()}</div>`
   document.title='MockPier · '+label(spec)
 }
 function heading(h,p,actions=''){
@@ -116,7 +138,7 @@ function recordPanel(){
   </div>
   ${dest.length?`<h3>${t('将这条记录更新为','Move this record to')}</h3>${controls()}<div class="row">${dest.map((d,i)=>btn('move',statusName(d),'right',i===0?'primary':'',d)).join('')}</div>`:note(t('已到终态。可以重发历史通知，或新建一条记录。','Final state. Replay an event or create a new record.'))}
   <div class="row">${btn('clock',t('快进时间','Fast-forward'),'time','small')}${doc.external?'':btn('sync',t('示例客户查单同步','Sync demo client'),'reload','small')}</div>
-  ${ob.changes?.length?btn('case',t('提取并复跑回归用例','Extract & replay regression'),'code','light'):''}
+  ${!resource&&ob.changes?.length?btn('case',t('提取并复跑回归用例','Extract & replay regression'),'code','light'):''}
   <details><summary>${t('查看请求体','Inspect input')}</summary>${block(ob.input)}</details></div>`
 }
 function homePage(){
@@ -129,7 +151,7 @@ function homePage(){
     <div class="card pad col"><h2>${t('发给联调方','Share with a partner')}</h2><p>${t('导出独立运行包，包含当前服务、启动程序和 Postman 集合。运行数据留在本机。','Export this service, launchers and Postman requests. Runtime records stay here.')}</p>${btn('tab',t('查看交付包','Review kit'),'package','','package')}</div></div></div>`
 }
 function routes(){
-  const body=spec.sample||{},id=selected||body[spec.key]
+  const body=sampleBody(),id=selected||body[spec.key]
   let rows=[]
   if(stateful())rows=[['POST',spec.create,{...body,[spec.key]:idFor()}],['GET',spec.read.replace('{id}',id),{}],...spec.actions.map(r=>[r.method,r.path.replace('{id}',id),{}])]
   return rows.concat(spec.routes.map(r=>[r.method,r.path.replace(/\{[^}]+\}/g,'sample'),r.sample||{}]))
@@ -187,7 +209,7 @@ function kitPage(){
   <input type="file" aria-label="Import" id="file" accept=".json,.txt,.md">
   ${field(t('服务代号','Service slug'),'newSlug','invoices')}
   <textarea id="source" rows="5" aria-label="Source">POST /invoices\nGET /invoices/{id}</textarea>
-  <label class="check"><input type="checkbox" id="bind" checked>${t('关联第一组创建和查询接口','Link the first create/read pair')}</label>
+  <label class="check"><input type="checkbox" id="bind" checked>${t('关联每组支持的创建和查询接口','Link supported create/read pairs')}</label>
   ${btn('import',t('生成草稿','Generate draft'),'right','primary')}<div id="warnings"></div>
   </div><div class="card pad col"><h2>${t('2 · 审核并添加服务','2 · Review and add')}</h2>
   <p>${t('默认显示当前服务的可编辑副本。确认 key、states 和 response，新代号不会覆盖原服务。','Start with a copy or import a draft. Verify key, states and response. Use a unique slug.')}</p>
@@ -214,8 +236,8 @@ function codePage(){
     <div class="stack"><div class="card pad col"><h2>3 · Webhook</h2><p>${t('先在本机启动测试接收程序。设置一次性环境变量 MOCKPIER_TEST_SECRET，长度至少 16 个字符，再用下列命令启动沙箱。','Start a local receiver and set MOCKPIER_TEST_SECRET to 16+ disposable characters. Launch the sandbox with:')}</p>
     ${block(`python -m mockpier serve --port ${location.port} --sink-room ${room} --sink http://127.0.0.1:9000/hook`)}
     ${note(t('仅支持本机测试地址，使用 MockPier 自有 HMAC 协议。不能直接用于正式支付验签。','Loopback only. MockPier uses its own test HMAC format. No production signatures.'))}</div>
-    <div class="card pad col"><h2>4 · MCP / stdio</h2><p>${t('在项目目录下启动，或给客户端配置绝对工作目录。','Start in the project folder or set your MCP client working directory.')}</p>
-    ${block({mcpServers:{mockpier:{command:"python",args:["-m","mockpier","mcp","--port",location.port,"--room",room,"--service",slug]}}})}</div></div></div>`
+    <div class="card pad col"><h2>4 · MCP / stdio</h2><p>${t('在项目目录运行以下命令，生成接入当前服务的绝对路径配置。省略端口时，MCP 会创建独立的临时沙箱。','Generate a config for this server from the checkout. Omit the port for a private temporary sandbox.')}</p>
+    ${block(`python -m mockpier mcp --print-config --room ${room} --service ${slug} --port ${location.port}`)}</div></div></div>`
 }
 let groups
 function requestBox(index){
@@ -227,7 +249,7 @@ function requestBox(index){
 async function demo(mode){
   if(svc.rule||svc.fault||svc.reject)throw Error(t('先关闭自动处理和故障注入，或使用新空间。','Clear active rules and faults first or use a new room.'))
   const id=idFor(),target=spec.states[spec.initial][0]
-  const res=await call('POST',spec.create,{...spec.sample,[spec.key]:id})
+  const res=await call('POST',spec.create,{...sampleBody(),[spec.key]:id})
   if(res.status>=300)throw Error(json(res))
   selected=id
   if(mode==='retry')await cmd('reject',{count:1})
@@ -251,14 +273,15 @@ async function action(k,a){
   if(k==='copy'){await navigator.clipboard.writeText(a);return notify(t('已复制','Copied'))}
   if(k==='lang'){zh=!zh;localStorage.mpLang=zh?'zh':'en';return paint()}
   if(k==='tab'){tab=a;window.scrollTo(0,0);return refresh()}
-  if(k==='switch'){slug=a;selected='';tab='home';window.scrollTo(0,0);return refresh()}
+  if(k==='resource'){resource=a;selected='';return refresh()}
+  if(k==='switch'){resource='';slug=a;selected='';tab='home';window.scrollTo(0,0);return refresh()}
   if(k==='select'){selected=a;tab='home';return refresh()}
   if(k==='room')return dialog(t('隔离测试空间','Isolated rooms'),note(t('每个空间拥有自己的记录、时钟和故障。新空间从启动模板开始。','Each room has independent records, time and faults. New rooms start with the launch templates.'))+
     field(t('选择或输入新空间名','Choose or type a room name'),'roomName',room,'text','list="rooms"')+`<datalist id="rooms">${opts(doc.rooms)}</datalist>`+btn('choose',t('进入空间','Open room'),'right','primary'))
   if(k==='choose'){
     const name=val('roomName')
     if(!/^[a-zA-Z0-9][\w-]{0,63}$/.test(name))throw Error(t('请用英文、数字、下划线或短横线','Use letters, numbers, underscore or hyphen'))
-    await api('/api/'+name);room=name;selected='';tab='home';$('modal').close()
+    await api('/api/'+name);room=name;resource='';selected='';tab='home';$('modal').close()
   }
   if(k==='clock')return dialog(t('快进沙箱时间','Advance sandbox time'),
     note(t('仅推进本空间的定时任务，其他程序的时间不变。','Only this room’s scheduler changes. Your application clock is unaffected.'))+
@@ -292,7 +315,7 @@ async function action(k,a){
     const source=val('source')
     if(source.startsWith('{')){
       const input=JSON.parse(source)
-      if(input.slug&&!input.paths){$('draft').value=json(input);$('warnings').textContent='';return}
+      if(input.slug&&!input.paths&&!input.flows){$('draft').value=json(input);$('warnings').textContent='';return}
     }
     const res=await cmd('import',{source,slug:val('newSlug'),bind:$('bind').checked})
     $('draft').value=json(res.spec)
@@ -306,7 +329,8 @@ async function action(k,a){
   if(k==='check'){
     const translations={'Create':'创建记录','Idempotent replay':'相同请求幂等重放','Read':'按编号查询','Arm one failure':'设置单次故障','Outage':'触发服务不可用','Recovery':'恢复服务','Delay and repeat':'延迟并重复通知','No early webhook':'未提前投递','Advance one hour':'快进一小时','Exactly one example client write':'示例客户只写入一次'}
     const res=await cmd('check')
-    return dialog(t('独立空间自检','Isolated self-test'),note(t('自检验证模拟服务和内置示例客户，不验证外部系统。','Tests the simulator and sample client only.'))+
+    return dialog(t('独立空间自检','Isolated self-test'),note(t('仅验证模拟服务和示例客户。外部业务系统未验证。','Sandbox and sample client only. Your own application was not tested.'))+
+      (res.static_routes?.length?note(t('以下接口只返回固定样例 · ','Static samples only · ')+res.static_routes.join(', ')):'')+
       res.checks.map(r=>`<div class="between">${pill(r.ok?'PASS':'FAIL',r.ok?'':'red')}<b>${esc(zh&&Object.hasOwn(translations,r.name)?translations[r.name]:r.name)}</b><small>${r.ms} ms</small></div>${r.message?note(r.message,'bad'):''}`).join('')+
       `<div class="row">${btn('close',t('完成','Done'),'check','primary')}${res.ok?link('kit',t('下载运行包','Download ZIP')):''}</div>`)
   }
@@ -335,11 +359,11 @@ document.addEventListener('change',async e=>{
 })
 setInterval(async()=>{
   if(!svc||working||$('modal').open||!['home','logs'].includes(tab)||document.hidden||document.activeElement.matches('input,select,textarea')||document.querySelector('details[open]'))return
-  const before=svc,oldRoom=room,oldTab=tab,oldSlug=slug
+  const before=svc,oldResource=resource,oldRoom=room,oldTab=tab,oldSlug=slug
   try{
     const fresh=await api(url())
-    if(working||$('modal').open||oldRoom!==room||oldTab!==tab||oldSlug!==slug)return
-    const newer=fresh.services[slug]
+    if(working||$('modal').open||oldRoom!==room||oldTab!==tab||oldSlug!==slug||oldResource!==resource)return
+    const newer=resource?fresh.services[slug]?.resources?.[resource]:fresh.services[slug]
     if(!newer||JSON.stringify(newer)!==JSON.stringify(before)){
       const delay=$('delay')?.value,copies=$('copies')?.value
       await refresh()

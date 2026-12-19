@@ -202,7 +202,8 @@ class HTTPTest(unittest.TestCase):
         proc = subprocess.run(args+["mcp", "--port", str(self.port)], cwd=ROOT, text=True,
                               input=raw, capture_output=True, check=True)
         rows = [json.loads(line)["result"] for line in proc.stdout.splitlines()]
-        self.assertEqual(len(rows[1]["tools"]), 7)
+        self.assertEqual({t["name"] for t in rows[1]["tools"]},
+                         {"inspect", "transition", "advance", "seed", "fault", "rule", "check", "request", "replay"})
         self.assertIn('"count": 1', rows[2]["content"][0]["text"])
         self.assertTrue(rows[3]["isError"])
         self.assertEqual(len(self.c.service_data()["items"]), 1)

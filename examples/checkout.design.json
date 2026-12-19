@@ -1,0 +1,52 @@
+{
+  "name": "Checkout and partial refunds", "slug": "checkout",
+  "flows": {
+    "/payments": {
+      "key": "payment_id",
+      "required": {"payment_id":"string","amount":"positive"},
+      "sample": {"payment_id":"TEST-P","amount":8900},
+      "initial": "pending",
+      "states": {"pending":["paid","declined"],"paid":[],"declined":[]},
+      "response": {"payment_id":"{{id}}","amount":"{{input.amount}}","status":"{{state}}"}
+    },
+    "/refunds": {
+      "key": "refund_id",
+      "required": {"payment_id":"string","refund_id":"string","amount":"positive"},
+      "sample": {"refund_id":"TEST-R","payment_id":"TEST-P","amount":1900},
+      "initial": "pending",
+      "states": {"pending":["refunded","failed"],"refunded":[],"failed":[]},
+      "response": {"payment_id":"{{input.payment_id}}","refund_id":"{{id}}","amount":"{{input.amount}}","status":"{{state}}"},
+      "link": {"field":"payment_id","states":["paid"],"amount":"amount","limit":"amount","exclude":["failed"]}
+    }
+  },
+  "tests": [
+    {
+      "name": "Refunds require an existing paid order",
+      "steps": [
+        {"request":["POST","/refunds"],"body":{"payment_id":"P123","refund_id":"R001","amount":1900},"expect":{"code":422}},
+        {"request":["POST","/payments"],"body":{"payment_id":"P123","amount":8900},"expect":{"code":201,"body.status":"pending"}},
+        {"request":["POST","/refunds"],"body":{"payment_id":"P123","refund_id":"R001","amount":1900},"expect":{"code":409}},
+        {"request":["GET","/refunds/R001"],"expect":{"code":404}}
+      ]
+    },
+    {
+      "name": "Partial refunds, duplicate requests and remaining balance",
+      "steps": [
+        {"request":["POST","/payments"],"body":{"payment_id":"P123","amount":8900},"expect":{"code":201}},
+        {"op":"transition","args":{"id":"P123","state":"paid","copies":3}},
+        {"expect":{"client.P123.writes":1,"metrics.sent":3}},
+        {"request":["POST","/refunds"],"key":"first","body":{"payment_id":"P123","refund_id":"R001","amount":1900},"expect":{"code":201}},
+        {"request":["POST","/refunds"],"key":"first","body":{"payment_id":"P123","refund_id":"R001","amount":1900},"expect":{"code":201}},
+        {"op":"transition","args":{"resource":"refunds","id":"R001","state":"refunded"}},
+        {"request":["GET","/refunds/R001"],"expect":{"code":200,"body.refund_id":"R001","body.amount":1900,"body.status":"refunded"}},
+        {"request":["GET","/refunds/R999"],"expect":{"code":404}},
+        {"request":["POST","/refunds"],"body":{"payment_id":"P123","refund_id":"R002","amount":7001},"expect":{"code":409}},
+        {"request":["GET","/refunds/R002"],"expect":{"code":404}},
+        {"request":["POST","/refunds"],"body":{"payment_id":"P123","refund_id":"R002","amount":7000},"expect":{"code":201}},
+        {"op":"transition","args":{"resource":"refunds","id":"R002","state":"failed"}},
+        {"request":["POST","/refunds"],"body":{"payment_id":"P123","refund_id":"R003","amount":7000},"expect":{"code":201}},
+        {"request":["POST","/refunds"],"body":{"payment_id":"P123","refund_id":"R004","amount":1},"expect":{"code":409}}
+      ]
+    }
+  ]
+}

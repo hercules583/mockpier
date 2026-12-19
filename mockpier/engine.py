@@ -14,10 +14,59 @@ MAX_TRACE = 350
 
 
 def service(spec):
-    return {"spec": spec, "items": {}, "client": {}, "jobs": [], "events": [],
+    return {"spec": spec,
+            "resources": {key: service(child) for key, child in spec.get("resources", {}).items()},
+            "items": {}, "client": {}, "jobs": [], "events": [],
             "trail": [], "keys": {}, "fault": None, "rule": None, "reject": 0,
             "metrics": {"requests": 0, "errors": 0, "sent": 0, "ignored": 0,
                         "missed": 0, "retry": 0, "applied": 0}}
+
+
+def services(room):
+    for slug, root in room["services"].items():
+        yield slug, None, root
+        for alias, child in root.get("resources", {}).items():
+            yield slug, alias, child
+
+
+def select(root, alias):
+    if alias is None:
+        return root
+    require(ident(alias, "resource") in root.get("resources", {}), "Unknown resource", 404)
+    return root["resources"][alias]
+
+
+def route(root, method, path):
+    if any(r["method"] == method and r["path"] == path for r in root["spec"]["routes"]):
+        return root
+    for child in root.get("resources", {}).values():
+        spec = child["spec"]
+        if ((method == "POST" and path == spec["create"])
+                or (method == "GET" and match(spec["read"], path) is not None)
+                or any(a["method"] == method and match(a["path"], path) is not None for a in spec["actions"])):
+            return child
+    return root
+
+
+def enforce_links(root):
+    """Parent references and aggregate limits are checked inside the same transaction."""
+    for alias, link in root["spec"].get("links", {}).items():
+        totals = {}
+        for row in root["resources"][alias]["items"].values():
+            ref = row["input"].get(link["field"])
+            parent = root["items"].get(ref) if isinstance(ref, str) else None
+            require(parent, "Unknown parent record", 422)
+            if row["state"] in link.get("exclude", []):
+                continue
+            require(not link.get("states") or parent["state"] in link["states"],
+                    "Parent state does not allow this record", 409)
+            if "amount" in link:
+                amount = row["input"].get(link["amount"])
+                limit = parent["input"].get(link["limit"])
+                require(type(amount) is int and type(limit) is int and min(amount, limit) > 0,
+                        "Expected positive integer amounts", 422)
+                totals[ref] = totals.get(ref, 0) + amount
+                require(totals[ref] <= limit, "Combined amount exceeds parent limit", 409)
 
 
 def new_room(templates):
@@ -280,7 +329,7 @@ def control(room, op, args, external=False):
     if op == "advance":
         room["offset"] += number(args.get("seconds"), 1, 2592000)
         return {"offset": room["offset"]}
-    s = pick(room, ident(args.get("service"), "service"))
+    s = select(pick(room, ident(args.get("service"), "service")), args.get("resource"))
     spec = s["spec"]
     if op == "fault":
         status = args.get("status", 503)

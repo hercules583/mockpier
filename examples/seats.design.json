@@ -1,0 +1,41 @@
+{
+  "name": "Workshop seats",
+  "slug": "seats",
+  "flows": {
+    "/workshops": {
+      "key": "workshop_id",
+      "required": {"workshop_id":"string","capacity":"positive"},
+      "sample": {"workshop_id":"W0","capacity":6},
+      "initial": "draft",
+      "states": {"draft":["open","withdrawn"],"open":[],"withdrawn":[]},
+      "actions": [{"method":"POST","path":"/workshops/{id}/open","to":"open"}],
+      "response": {"workshop_id":"{{id}}","capacity":"{{input.capacity}}","status":"{{state}}"}
+    },
+    "/bookings": {
+      "key": "booking_id",
+      "required": {"booking_id":"string","workshop_id":"string","seats":"positive"},
+      "sample": {"booking_id":"B0","workshop_id":"W0","seats":1},
+      "initial": "reserved",
+      "states": {"reserved":["cancelled"],"cancelled":[]},
+      "link": {"field":"workshop_id","states":["open"],"amount":"seats","limit":"capacity","exclude":["cancelled"]},
+      "actions": [{"method":"POST","path":"/bookings/{id}/cancel","to":"cancelled"}],
+      "response": {"booking_id":"{{id}}","seats":"{{input.seats}}","status":"{{state}}"}
+    }
+  },
+  "tests": [{
+    "name": "A workshop has six seats. Cancel a group and let another group book.",
+    "steps": [
+      {"name":"Create a six-seat workshop","request":["POST","/workshops"],"body":{"workshop_id":"W1","capacity":6},"expect":{"code":201}},
+      {"name":"Reject early booking","request":["POST","/bookings"],"body":{"workshop_id":"W1","booking_id":"B1","seats":4},"expect":{"code":409}},
+      {"name":"Open enrolment","request":["POST","/workshops/W1/open"],"expect":{"code":200,"body.status":"open","body.capacity":6}},
+      {"name":"Reserve four","request":["POST","/bookings"],"key":"attempt-1","body":{"workshop_id":"W1","booking_id":"B1","seats":4},"expect":{"code":201,"body.seats":4}},
+      {"name":"Retry the same request","request":["POST","/bookings"],"key":"attempt-1","body":{"workshop_id":"W1","booking_id":"B1","seats":4},"expect":{"code":201,"body.booking_id":"B1"}},
+      {"name":"Four plus three would exceed six","request":["POST","/bookings"],"body":{"workshop_id":"W1","booking_id":"B2","seats":3},"expect":{"code":409,"body.error":"Combined amount exceeds parent limit"}},
+      {"name":"Rejected bookings must not exist","request":["GET","/bookings/B2"],"expect":{"code":404,"body.error":"Record not found"}},
+      {"name":"Release the first four seats","request":["POST","/bookings/B1/cancel"],"expect":{"code":200,"body.status":"cancelled"}},
+      {"name":"Reserve all six","request":["POST","/bookings"],"body":{"workshop_id":"W1","booking_id":"B2","seats":6},"expect":{"code":201}},
+      {"name":"Read the confirmed booking","request":["GET","/bookings/B2"],"expect":{"code":200,"body.status":"reserved","body.seats":6}},
+      {"name":"Reject one more seat","request":["POST","/bookings"],"body":{"workshop_id":"W1","booking_id":"B3","seats":1},"expect":{"code":409}}
+    ]
+  }]
+}
