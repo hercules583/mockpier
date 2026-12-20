@@ -26,6 +26,24 @@ Look in the new directory for `report.json`, a service definition, test cases an
 
 Use a new output directory for each design. Review any data in the contract and acceptance cases before sending the ZIP. A sandbox pass covers only the specified cases. No external application is verified by `design` or `check`.
 
+## Start with one request and response
+
+Give your agent a [sanitized POST exchange](examples/print.sample.json) and the outcome you need.
+
+> Model these print jobs by job_id. Require positive copies and a boolean color flag. Reject duplicate jobs without overwriting the original. Allow a queued job to be cancelled once. Run acceptance, list assumptions and give me a replay kit.
+
+The agent can pipe [rules and independent tests](examples/print.rules.json) through `--brief -` without rewriting the sample or its response mapping. Try the supplied files together.
+
+```sh
+python -m mockpier design examples/print.sample.json --brief examples/print.rules.json --out .mockpier-print
+```
+
+- **Sample only** — omit `--brief examples/print.rules.json` for a runnable draft. MockPier writes and reads two synthetic records. Those checks get their own `sample-probe.json` and leave the verdict at `REVIEW` (exit 2). In the dashboard choose **Partner kits → Try a print job sample → Generate draft** to preview the mapping.
+- **Persistent URL** — keep `python -m mockpier host` running separately. Append `--install --room print-ci` to the design command with a fresh output directory. After acceptance, the workspace Postman collection points to `http://127.0.0.1:7319/s/print-ci/press`.
+- **See it fail on purpose** — run `python examples/measure_print.py`. An independent HTTP client checks the original order, a broken rule, a same-port restart and a replay from an extracted ZIP. The script cleans up its local host and data.
+
+The first version handles one successful POST with a flat scalar request, a string identifier and a JSON object response that may contain nested objects. Confirm the lookup path, required fields and cancellation rules independently. [Input guide](docs/guide.md#start-with-one-post-exchange) · [Test evidence](docs/validation.md#print-jobs)
+
 ## Explore the dashboard
 
 ![MockPier running the payment sandbox on a local port. The dashboard includes live API routes and an interactive duplicate notification example.](docs/console.jpg)
