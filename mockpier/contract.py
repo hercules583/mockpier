@@ -31,6 +31,21 @@ def unpack(raw):
         raise Problem("Invalid JSON") from exc
 
 
+def same_json(left, right):
+    """Python treats true, 1 and 1.0 as equal, even inside lists and objects."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(same_json(left[k], right[k]) for k in left)
+    if isinstance(left, list):
+        return len(left) == len(right) and all(same_json(a, b) for a, b in zip(left, right))
+    return left == right
+
+
+def is_run_room(name):
+    return bool(re.fullmatch(r"mp-run-[a-f0-9]{32}", name))
+
+
 def number(value, low=0, high=86400):
     require(type(value) is int and low <= value <= high, f"Expected integer {low}..{high}")
     return value

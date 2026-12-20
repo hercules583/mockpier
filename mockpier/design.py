@@ -5,7 +5,7 @@ from time import monotonic
 
 from .bundle import collection, kit, pretty
 from .client import Client
-from .contract import ident, require, unpack, validate
+from .contract import ident, is_run_room, require, same_json, unpack, validate
 from .host import wait_ready
 from .importer import draft, read_document, resource_name
 from .runner import check
@@ -87,6 +87,8 @@ def prepare(document, brief_path=None, slug=None):
 
 def build(document, output, *, brief=None, slug=None, install=False, room="demo", port=7319):
     start = monotonic()
+    if install:
+        require(not is_run_room(ident(room, "room")), "Use a permanent room for --install. Forked rooms expire")
     spec, tests, questions, warnings = prepare(document, brief, slug)
     root = Path(output)
     require(not root.exists(), "Use a new output directory")
@@ -129,12 +131,13 @@ def build(document, output, *, brief=None, slug=None, install=False, room="demo"
         snap = client.snapshot()
         require(not snap["external"], "Choose a room without external delivery")
         if key in snap["services"]:
-            require(snap["services"][key]["spec"] == spec, "Service differs. Use a new slug or room")
+            require(same_json(snap["services"][key]["spec"], spec), "Service differs. Use a new slug or room")
             report["installation"] = "reused"
         else:
             client.command("install", spec=spec)
             report["installation"] = "installed"
         report["base"] = client.base_url
+        (root / "postman.json").write_text(pretty(collection(spec, client.base_url)), encoding="utf-8")
         (root / "report.json").write_text(pretty(report), encoding="utf-8")
     return report
 

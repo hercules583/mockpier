@@ -158,6 +158,48 @@ class DesignTest(unittest.TestCase):
             self.assertFalse((self.root / "static/partner.zip").exists())
             self.assertNotIn("partner", Client(port=port).snapshot()["services"])
 
+    def test_nested_values_require_exact_types_and_non_null_evidence(self):
+        data = json.loads((ROOT / "examples/approval.design.json").read_bytes())
+        flow = data["flows"]["/submissions"]
+        flow["response"] = {"rows": [{"tag": "ok", "result": "{{input.accepted}}"}]}
+        for label, value, expected, verdict in [
+            ("boolean", True, 1, "FAIL"), ("integer", 1, 1.0, "FAIL"),
+            ("missing", None, None, "REVIEW"), ("empty", {"a": [None]}, {"a": [None]}, "REVIEW"),
+            ("false", False, False, "PASS"), ("zero", 0, 0, "PASS")
+        ]:
+            with self.subTest(label=label):
+                body = {"ticket": "NEW", "pages": 3}
+                if value is not None:
+                    body["accepted"] = value
+                step = {"request": ["POST", "/submissions"], "body": body,
+                        "expect": {"body.rows": [{"tag": "ok", "result": expected}]}}
+                data["tests"] = [{"name": label, "steps": [step]}]
+                path = self.root / (label + ".json")
+                path.write_text(json.dumps(data), encoding="utf-8")
+                result = build(path, self.root / label)
+                self.assertEqual(result["verdict"], verdict)
+                self.assertEqual(result["first_assertion"] is not None, verdict == "PASS")
+                self.assertEqual((self.root / label / "approval.zip").exists(), verdict == "PASS")
+
+    def test_custom_host_postman_and_no_permanent_install_into_a_lease(self):
+        with running(Server(0, Store(load_templates(), str(self.root / "db")))) as port:
+            source = ROOT / "examples/approval.design.json"
+            parent = Client("press", "approval", port)
+            report = build(source, self.out, port=port, room=parent.room, install=True)
+            self.assertEqual(report["base"], parent.base_url)
+            workspace = json.loads((self.out / "postman.json").read_bytes())
+            status, live = parent._request("GET", "/api/press/postman/approval")
+            self.assertEqual(status, 200)
+            for data in (workspace, live):
+                self.assertEqual(data["variable"][0]["value"], parent.base_url)
+            with zipfile.ZipFile(self.out / "approval.zip") as archive:
+                standalone = json.loads(archive.read("postman_collection.json"))
+                self.assertEqual(standalone["variable"][0]["value"], "http://127.0.0.1:7319/s/demo/approval")
+            with parent.isolated() as lease:
+                with self.assertRaisesRegex(Problem, "expire"):
+                    build(CHECKOUT, self.root / "lease", port=port, room=lease.room, install=True)
+                self.assertNotIn("checkout", lease.snapshot()["services"])
+
     def test_capacity_journey_and_failed_cancellation_rule(self):
         source = (ROOT / "examples/seats.design.json").read_bytes()
         proc = invoke("design", "-", "--out", str(self.out), input=source)

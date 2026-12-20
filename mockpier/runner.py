@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 
 from .client import Client
 from .bundle import requests_for
-from .contract import DEFAULT_RESPONSE, METHODS, Problem, match, require, valid_path
+from .contract import DEFAULT_RESPONSE, METHODS, Problem, match, require, same_json, valid_path
 
 SAFE_COMMANDS = ("transition", "advance", "resend", "sync", "rule", "seed", "reject", "fault")
 
@@ -20,7 +20,7 @@ def expect(actual, expected):
                 data = data[int(part)] if isinstance(data, list) else data[part]
             except (KeyError, IndexError, ValueError, TypeError):
                 raise Problem(f"{path}: field missing")
-        require(type(value) is type(data) and value == data, f"{path}: expected {value!r}, got {data!r}")
+        require(same_json(value, data), f"{path}: expected {value!r}, got {data!r}")
 
 
 def route_kind(spec, method, path):
@@ -40,27 +40,36 @@ def route_kind(spec, method, path):
     raise Problem(f"Undeclared route {method} {path}. Check the method and path before asserting its status")
 
 
+def has_value(value):
+    if isinstance(value, dict):
+        return any(has_value(v) for v in value.values())
+    if isinstance(value, list):
+        return any(has_value(v) for v in value)
+    return value is not None
+
+
 def observed_field(resource, expected):
     """Literal labels, HTTP codes and null placeholders are not business observations."""
-    def dynamic(node):
-        if isinstance(node, dict):
-            return any(dynamic(v) for v in node.values())
-        if isinstance(node, list):
-            return any(dynamic(v) for v in node)
-        return isinstance(node, str) and bool(re.fullmatch(r"\{\{(?:state|version|id|input(?:\.[\w.-]+)?)\}\}", node))
-
-    def dynamic_path(node, parts):
-        for part in parts:
-            if isinstance(node, str) and dynamic(node):
-                return True
-            if not isinstance(node, dict) or part not in node:
-                return False
-            node = node[part]
-        return dynamic(node)
+    def dynamic_path(node, parts, value):
+        if isinstance(node, str) and re.fullmatch(r"\{\{(?:state|version|id|input(?:\.[\w.-]+)?)\}\}", node):
+            return has_value(value)
+        if parts:
+            key, *tail = parts
+            if isinstance(node, dict) and key in node:
+                return dynamic_path(node[key], tail, value)
+            if isinstance(node, list) and key.isdecimal() and int(key) < len(node):
+                return dynamic_path(node[int(key)], tail, value)
+            return False
+        # An asserted envelope may contain a literal label and only null substitutions.
+        if isinstance(node, dict) and isinstance(value, dict):
+            return any(dynamic_path(node.get(k), [], v) for k, v in value.items())
+        if isinstance(node, list) and isinstance(value, list):
+            return any(dynamic_path(t, [], v) for t, v in zip(node, value))
+        return False
 
     templates = [resource.get("response", DEFAULT_RESPONSE), *resource.get("variants", {}).values()]
     return any(value is not None and (k == "body" or k.startswith("body."))
-               and all(dynamic_path(t, k.split(".")[1:]) for t in templates)
+               and all(dynamic_path(t, k.split(".")[1:], value) for t in templates)
                for k, value in expected.items())
 
 
@@ -98,7 +107,7 @@ def execute(client, steps, spec=None, started_at=None):
             else:
                 expect(client.service_data(), step.get("expect"))
                 observed = seen_dynamic and any(
-                    re.match(r"^(?:resources\.[^.]+\.)?(?:items|client)\.[^.]+\.", k) and v is not None
+                    re.match(r"^(?:resources\.[^.]+\.)?(?:items|client)\.[^.]+\.", k) and has_value(v)
                     for k, v in step["expect"].items())
             if observed and started_at is not None:
                 item["observation_ms"] = round((time.monotonic() - started_at) * 1000, 2)
@@ -180,7 +189,7 @@ def check(port, spec, steps=None, keep=False, *, started_at=None):
         if spec["slug"] not in snap["services"]:
             client.command("install", spec=spec)
         else:
-            require(snap["services"][spec["slug"]]["spec"] == spec,
+            require(same_json(snap["services"][spec["slug"]]["spec"], spec),
                     "Saved contract differs from startup template. Use check --spec with the saved contract.")
         result = execute(client, smoke_steps(spec) if steps is None else steps, spec,
                          started_at if steps is not None else None)

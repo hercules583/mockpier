@@ -32,7 +32,7 @@ def requests_for(spec):
         yield r["method"], re.sub(r"\{[^{}]+\}", "sample", r["path"]), r.get("sample", {})
 
 
-def collection(spec):
+def collection(spec, base=None):
     items = []
     for method, path, body in requests_for(spec):
         request = {"method": method, "url": "{{base}}" + path, "header": []}
@@ -43,7 +43,7 @@ def collection(spec):
     return {
         "info": {"name": spec["name"] + " · MockPier",
                  "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
-        "variable": [{"key": "base", "value": "http://127.0.0.1:7319/s/demo/" + spec["slug"]}],
+        "variable": [{"key": "base", "value": base or "http://127.0.0.1:7319/s/demo/" + spec["slug"]}],
         "item": items,
     }
 
