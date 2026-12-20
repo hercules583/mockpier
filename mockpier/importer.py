@@ -3,6 +3,7 @@ import copy
 import json
 import re
 from pathlib import Path
+from .samples import from_exchange
 from .contract import METHODS, KINDS, require, Problem, valid_path, validate, unpack
 
 
@@ -59,6 +60,11 @@ def draft(source, slug="partner", bind=True):
                 source = {"paths": paths}
         if isinstance(source, str):
             source = unpack(source)
+    if isinstance(source, dict) and "request" in source and "response" in source:
+        require(bind and set(source) == {"request", "response"},
+                "Import a single request/response pair in stateful mode. Use design for additional rules")
+        exchange = from_exchange(source, slug, {})
+        return {k: exchange[k] for k in ("spec", "warnings", "sample")}
     require(isinstance(source, dict) and isinstance(source.get("paths"), dict),
             "Provide OpenAPI JSON or lines such as POST /orders")
     warnings = set()

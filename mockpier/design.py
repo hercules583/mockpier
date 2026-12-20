@@ -9,6 +9,7 @@ from .contract import ident, is_run_room, require, same_json, unpack, validate
 from .host import wait_ready
 from .importer import draft, read_document, resource_name
 from .runner import check
+from .samples import from_exchange
 from .runtime import sandbox
 
 
@@ -46,23 +47,40 @@ def compile_brief(brief, base=None):
 
 
 def prepare(document, brief_path=None, slug=None):
-    if str(document) == "-":
+    return _prepare(document, brief_path, slug)[:4]
+
+
+def _source(path):
+    if str(path) == "-":
         data = sys.stdin.buffer.read(5_000_000)
         require(len(data) < 5_000_000, "Use less than 5 MB of UTF-8 input")
-        source = data.decode("utf-8-sig")
-    else:
-        source = read_document(document)
+        return data.decode("utf-8-sig")
+    return read_document(path)
+
+
+def _prepare(document, brief_path, slug):
+    require(not (str(document) == "-" and str(brief_path) == "-"), "Use stdin for either the document or the brief")
+    source = _source(document)
     raw = unpack(source) if source.lstrip().startswith("{") else {}
     require(isinstance(raw, dict), "Expected a JSON object")
     warnings = []
-    if "flows" in raw:
+    exchange = None
+    if "request" in raw and "response" in raw:
+        inline = {k: v for k, v in raw.items() if k not in ("request", "response")}
+        require(not (inline and brief_path), "Supply inline rules or --brief, not both")
+        brief = unpack(_source(brief_path)) if brief_path else inline
+        require(isinstance(brief, dict), "Use a JSON object for the sample brief")
+        exchange = from_exchange(raw, slug or brief.get("slug", "partner"), brief.get("flows", {}))
+        spec = compile_brief(brief, exchange["spec"])
+        warnings = exchange["warnings"]
+    elif "flows" in raw:
         require(not brief_path, "A design brief already contains its tests and rules")
         brief = raw
         if slug:
             brief["slug"] = slug
         spec = compile_brief(brief)
     else:
-        brief = unpack(Path(brief_path).read_bytes()) if brief_path else {}
+        brief = unpack(_source(brief_path)) if brief_path else {}
         name = slug or brief.get("slug", raw.get("slug", "partner"))
         if "slug" in raw and "paths" not in raw:
             spec = validate(dict(raw, slug=name))
@@ -82,27 +100,33 @@ def prepare(document, brief_path=None, slug=None):
                 and all(isinstance(step, dict) for step in case["steps"])
                 and any(step.get("expect") for step in case["steps"]),
                 "Each test needs a name and steps with an explicit expectation")
-    return spec, tests, questions, warnings
+    return spec, tests, questions, warnings, exchange
 
 
 def build(document, output, *, brief=None, slug=None, install=False, room="demo", port=7319):
     start = monotonic()
     if install:
         require(not is_run_room(ident(room, "room")), "Use a permanent room for --install. Forked rooms expire")
-    spec, tests, questions, warnings = prepare(document, brief, slug)
+    spec, tests, questions, warnings, exchange = _prepare(document, brief, slug)
     root = Path(output)
     require(not root.exists(), "Use a new output directory")
     key = spec["slug"]
     with sandbox({key: spec}) as temporary:
-        runs = []
-        for case in [{"name": "Sandbox smoke", "steps": None}, *tests]:
+        runs = [{"name": "Sandbox smoke", **check(temporary, spec)}]
+        if exchange:
+            probe = exchange["probe"]
+            result = check(temporary, spec, probe["steps"])
+            runs.append({"name": probe["name"], **result, "kind": "probe"})
+        for case in tests:
             result = check(temporary, spec, case["steps"], started_at=start)
             runs.append({"name": case["name"], **result})
     ok = all(r["ok"] for r in runs)
     first = None
     if not tests:
         warnings.append("No business acceptance cases supplied")
-    for run in runs[1:]:
+    for run in runs:
+        if run["kind"] != "case":
+            continue
         observation = next((c for c in run["checks"] if "observation_ms" in c), None)
         if observation is None and run["ok"]:
             warnings.append(f"{run['name']} needs a dynamic response field or stored result assertion")
@@ -118,6 +142,9 @@ def build(document, output, *, brief=None, slug=None, install=False, room="demo"
     (root / "templates").mkdir(parents=True)
     (root / "cases").mkdir()
     (root / "templates" / f"{key}.json").write_text(pretty(spec), encoding="utf-8")
+    if exchange:
+        report["sample"] = exchange["sample"]
+        (root / "sample-probe.json").write_text(pretty({"service": key, **exchange["probe"]}), encoding="utf-8")
     for i, case in enumerate(tests, 1):
         (root / "cases" / f"{i:02}.json").write_text(pretty({"service": key, **case}), encoding="utf-8")
     (root / "report.json").write_text(pretty(report), encoding="utf-8")

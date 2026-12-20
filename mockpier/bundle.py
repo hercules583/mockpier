@@ -10,7 +10,7 @@ from .contract import validate
 ROOT = Path(__file__).parent
 FILES = ["__init__.py", "__main__.py", "contract.py", "engine.py", "store.py", "importer.py",
          "bundle.py", "hooks.py", "server.py", "client.py", "runner.py", "mcp.py",
-         "runtime.py", "agent.py", "evidence.py", "host.py", "design.py",
+         "runtime.py", "agent.py", "evidence.py", "host.py", "design.py", "samples.py",
          "static/index.html", "static/app.js", "static/style.css", "static/mark.svg"]
 
 

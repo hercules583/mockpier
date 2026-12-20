@@ -205,7 +205,8 @@ function kitPage(){
   <div class="actions">${btn('check',t('自检','Self-test'),'check')}${link('kit',t('下载独立运行包','Download runnable ZIP'),'btn primary')}${link('postman','Postman')}${link('spec',t('服务定义','Contract'))}</div></div>
   <div class="two"><div class="card pad col">
   <h2>${t('1 · 导入接口说明','1 · Import API description')}</h2>
-  <p>${t('粘贴 OpenAPI / Swagger JSON 或每行一个接口。也可选择本地 JSON、Markdown 或已有的 MockPier 服务定义。','Paste OpenAPI / Swagger JSON or one route per line. Choose a JSON, Markdown or existing MockPier contract file.')}</p>
+  <p>${t('粘贴一组脱敏的 POST 请求和响应、OpenAPI / Swagger JSON 或每行一个接口。也可选本地文件。','Paste one redacted POST request and response, OpenAPI / Swagger JSON or one route per line. You can also choose a file.')}</p>
+  <div>${btn('samplePair',t('填入印刷工单样例','Try a print job sample'),'job','small')}</div>
   <input type="file" aria-label="Import" id="file" accept=".json,.txt,.md">
   ${field(t('服务代号','Service slug'),'newSlug','invoices')}
   <textarea id="source" rows="5" aria-label="Source">POST /invoices\nGET /invoices/{id}</textarea>
@@ -231,7 +232,7 @@ function codePage(){
   const example=`from mockpier.client import Client\n\nc = Client(${json(room)}, ${json(slug)}, port=${location.port})\n`+
     `print(c.base_url)\nprint(c.command("check"))`
   return heading(t('接入自己的测试程序','Connect a test client'),t('测试环境需要允许修改第三方服务地址。请使用虚构数据。','Your test client must allow a configurable service URL. Use synthetic data.'))+
-    address()+`<div class="two"><div class="stack"><div class="card pad col"><h2>1 · HTTP</h2><p>${t('把测试客户端的服务根地址改为上方 Base URL。使用示例命令或导入 Postman 集合进行调试。','Use the base URL above in your client. Try this shell example or import the Postman collection.')}</p>${block(curl)}<div class="row">${btn('copy',t('复制命令','Copy cURL'),'copy','',curl)}${link('postman','Postman')}</div><small>${t('Postman 默认使用 demo 空间和 7319 端口，可在集合变量里修改 base。','Postman defaults to demo on 7319. Edit its base variable if needed.')}</small></div>
+    address()+`<div class="two"><div class="stack"><div class="card pad col"><h2>1 · HTTP</h2><p>${t('把测试客户端的服务根地址改为上方 Base URL。使用示例命令或导入 Postman 集合进行调试。','Use the base URL above in your client. Try this shell example or import the Postman collection.')}</p>${block(curl)}<div class="row">${btn('copy',t('复制命令','Copy cURL'),'copy','',curl)}${link('postman','Postman')}</div><small>${t('Postman 的 base 已指向当前空间和端口。','The Postman base variable uses this room and port.')}</small></div>
     <div class="card pad col"><h2>2 · Python / CI</h2>${block(example)}${block(`python -m mockpier check --room ${room} --service ${slug} --port ${location.port} --junit report.xml`)}</div></div>
     <div class="stack"><div class="card pad col"><h2>3 · Webhook</h2><p>${t('先在本机启动测试接收程序。设置一次性环境变量 MOCKPIER_TEST_SECRET，长度至少 16 个字符，再用下列命令启动沙箱。','Start a local receiver and set MOCKPIER_TEST_SECRET to 16+ disposable characters. Launch the sandbox with:')}</p>
     ${block(`python -m mockpier serve --port ${location.port} --sink-room ${room} --sink http://127.0.0.1:9000/hook`)}
@@ -311,15 +312,36 @@ async function action(k,a){
     const res=await cmd('seed',{groups:k==='seed'?[{state:val('seedState'),count:num('qty'),set:JSON.parse(val('extra'))}]:groups})
     $('modal').close();selected='';notify(t('已生成记录 ','Records created: ')+res.count)
   }
+  if(k==='samplePair'){
+    $('newSlug').value='press'
+    $('source').value=json({
+      request:{method:'POST',path:'/v1/print-jobs',body:{job_id:'PRINT-109',copies:8,color:false}},
+      response:{status:202,body:{data:{job_id:'PRINT-109',copies:8,color:false,status:'queued'}}}
+    })
+    $('bind').checked=true
+    $('warnings').textContent=''
+    return
+  }
   if(k==='import'){
     const source=val('source')
     if(source.startsWith('{')){
       const input=JSON.parse(source)
-      if(input.slug&&!input.paths&&!input.flows){$('draft').value=json(input);$('warnings').textContent='';return}
+      if(input.slug&&!input.paths&&!input.flows&&!input.request){$('draft').value=json(input);$('warnings').textContent='';return}
     }
     const res=await cmd('import',{source,slug:val('newSlug'),bind:$('bind').checked})
     $('draft').value=json(res.spec)
-    $('warnings').innerHTML=note(t('已生成草稿，请审核字段、状态、返回值和鉴权约定。只识别本地引用，示例值均为占位符。','Draft created. ')+res.warnings.join(' · '))
+    if(res.sample){
+      const links=Object.entries(res.sample.bindings).map(([out,field])=>field+' → '+out)
+      const summary=[...links,...res.sample.state_fields.map(v=>t('状态','State')+' → '+v)]
+      if(res.sample.unmapped.length)summary.push(t('未匹配字段','Unmapped')+' · '+res.sample.unmapped.join(', '))
+      if(res.sample.headers_ignored)summary.push(t('已忽略请求头和响应头','Headers ignored'))
+      if(res.spec.key==='mockpier_id')summary.push(t('有多个候选编号或未识别到编号，暂用 mockpier_id','Temporary key used · mockpier_id'))
+      if(!links.length)summary.push(t('未找到原样返回的字段，请核对响应映射','No echoed fields found'))
+      const review=t('已替换请求值。请确认唯一编号、查询路径、字段要求和状态。业务验收请用 design。','Request values replaced. Review ID, lookup path, required fields and states. Use design for acceptance.')
+      $('warnings').innerHTML=note(review)+block([res.spec.key+' · GET '+res.spec.read,...summary].join('\n'))
+    }else{
+      $('warnings').innerHTML=note(t('已生成草稿，请审核字段、状态、返回值和鉴权约定。','Draft created. ')+res.warnings.join(' · '))
+    }
     return
   }
   if(k==='install'){
