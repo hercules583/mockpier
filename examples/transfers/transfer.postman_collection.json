@@ -1,0 +1,40 @@
+{
+  "info": {
+    "name": "Interlibrary transfers",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "POST transfer",
+      "request": {
+        "method": "POST",
+        "url": "https://library.invalid/v2/transfers",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"book_code\":\"BK-811\",\"to_branch\":\"EAST\",\"units\":3}"
+        }
+      },
+      "response": [
+        {
+          "name": "Example",
+          "code": 202,
+          "body": "{\"receipt\":{\"transferId\":\"T-881\",\"status\":\"queued\"}}"
+        }
+      ]
+    },
+    {
+      "name": "GET transfer",
+      "request": {
+        "method": "GET",
+        "url": "https://library.invalid/v2/requests/T-881"
+      },
+      "response": [
+        {
+          "name": "Example",
+          "code": 200,
+          "body": "{\"data\":{\"number\":\"T-881\",\"ref\":\"BK-811\",\"destination\":\"EAST\",\"count\":3,\"state\":\"queued\"}}"
+        }
+      ]
+    }
+  ]
+}

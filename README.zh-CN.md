@@ -27,6 +27,40 @@ python -m mockpier design examples/seats.design.json --out .mockpier-seats
 
 也可以试 [部分退款](examples/checkout.design.json) 和 [审批驳回重提](examples/approval.design.json)。运行 `python -m mockpier demo` 能看到同一条回调发三次，两个示例商户都返回成功，其中一个却多发了两份权益。[复跑和实测记录](docs/validation.md)
 
+## 手里只有一组请求和响应
+
+给智能体一份[脱敏报文](examples/print.sample.json)，再说一句业务要求。
+
+> 用这份报文做印刷工单沙箱。按 job_id 查单，份数必须是正整数，彩印选项只能填布尔值。拒绝重复工单并保留原单，排队时可以取消一次。请验收并给我复跑包，列出自行假设的接口约定。
+
+智能体可以把[规则和用例](examples/print.rules.json)从标准输入传给 `--brief -`。不用重抄响应模板、自己配两套测试数据或手动改 Postman 地址。用仓库里的例子，只需运行一条命令。
+
+```sh
+python -m mockpier design examples/print.sample.json --brief examples/print.rules.json --out .mockpier-print
+```
+
+- **只有报文**时省略 `--brief examples/print.rules.json`。工具会换两组数据创建和查询，写出可运行草稿和 `sample-probe.json`。`REVIEW`（退出码 2）表示业务规则还需核实。工作台的「制作交付包 → 填入印刷工单样例 → 生成草稿」也能预览字段对应关系。
+- **要长期直连**时，先在独立进程运行 `python -m mockpier host`，在上面的生成命令后追加 `--install --room print-ci`。验收通过后，`.mockpier-print/postman.json` 指向 `http://127.0.0.1:7319/s/print-ci/press`。已有输出目录时换一个新目录。
+- **想看失败怎么被拦住**，运行 `python examples/measure_print.py`。脚本用临时数据库独立查单，验证零份工单被错误接收时验收会失败，再检查重启和离线复跑。运行后自动清理。
+
+单组样例支持带字符串编号、请求体字段为简单值的单个 JSON POST，响应可嵌套对象。查询路径、必填项和取消规则都需要独立依据。样例不会发给第三方。[输入限制](docs/guide.md#start-with-one-post-exchange) · [印刷工单实测](docs/validation.md#print-jobs)
+
+## 编号由对方生成，怎么接着查单
+
+把一份脱敏的[浏览器 HAR](examples/transfers/transfer.har) 或[保存了响应的 Postman 集合](examples/transfers/transfer.postman_collection.json)交给智能体。要有创建和按编号查询两条记录。
+
+> 用这份图书调拨记录建沙箱。数量必须大于零。同一请求重试要拿到原单号，不能换数量。建两单，只发第一单，重复发货要拦住。查回两单核对目的馆、册数和状态。
+
+MockPier 从创建回执取出 `receipt.transferId`，再按新编号查单。`to_branch` 对应查询结果的 `data.destination`。不必自己编单号、重写两份响应或手抄查询地址。智能体负责按需求写[规则和独立用例](examples/transfers/rules.json)。可以先用示例跑一遍。
+
+```sh
+python -m mockpier design examples/transfers/transfer.har --brief examples/transfers/rules.json --out .mockpier-books
+```
+
+- **临时验收**会跑 10 步，通过后生成 `books.zip`。只有记录时省略 `--brief` 和它的参数，得到待确认草稿。改名字段只对上样例值，或只检查状态，都会留下待核对项。
+- **长期直连**先单独启动 `python -m mockpier host`，在生成命令后追加 `--install --room branch-west`，用一个新的输出目录。服务进程保留时，自动化直接访问 `http://127.0.0.1:7319/s/branch-west/books`。导出的 Postman 集合按创建、查询的顺序运行。
+- **复测重启和错误规则**用 `python examples/measure_transfers.py`。脚本会启动独立的本机测试服务并在结束后清理。多余记录可用序号选择，无须手工拆文件。[输入范围与取号用法](docs/guide.md#recorded-creation-and-lookup) · [验证记录](docs/validation.md#library-transfers)
+
 ## 用浏览器操作
 
 ![同一个支付事件投递 3 次，示例客户端只写入 1 次](docs/console-zh.jpg)

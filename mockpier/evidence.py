@@ -9,7 +9,7 @@ import time
 import uuid
 
 from .client import Client
-from .contract import Problem, ident, number, pack, require, unpack, validate
+from .contract import Problem, ident, issued_id, number, pack, require, unpack, validate
 from .hooks import Sink, verify
 from .runtime import running, sandbox
 
@@ -44,20 +44,30 @@ def exercise(spec, *, sink_url, observe_url, state="paid", field="writes", copie
     number(copies, 2, 5)
     number(settle_ms, 0, 10000)
     require(re.fullmatch(r"[\w-]+(?:\.[\w-]+)*", field), "Use a dotted counter field")
-    key = ident(record_id if record_id is not None else "MP-" + uuid.uuid4().hex[:12])
+    generated = "server_id" in spec
+    require(not generated or record_id is None, "Do not specify --id for a server-issued collection")
+    key = None if generated else ident(record_id if record_id is not None else "MP-" + uuid.uuid4().hex[:12])
     secret = secret or os.getenv("MOCKPIER_TEST_SECRET")
     sink = Sink(sink_url, secret)
     require(observe_url.count("{id}") == 1, "Include {id} in the local observation path")
-    observer = Sink(observe_url.replace("{id}", key), secret)
+    observer = None if generated else Sink(observe_url.replace("{id}", key), secret)
     report = {"scope": scope, "service": spec["slug"], "id": key, "state": state,
               "field": field, "copies": copies, "expected_delta": 1, "settle_ms": settle_ms,
               "http": [], "verdict": "BLOCKED"}
     try:
-        report["before"] = read_counter(observer, field)
+        if observer:
+            report["before"] = read_counter(observer, field)
         with sandbox({spec["slug"]: spec}, sink) as port:
             client = Client(service=spec["slug"], port=port)
-            status, _ = client.api("POST", spec["create"], {**spec["sample"], spec["key"]: key})
+            sample = dict(spec["sample"])
+            if not generated:
+                sample[spec["key"]] = key
+            status, body = client.api("POST", spec["create"], sample)
             require(status == spec.get("created_status", 201), "Unable to create the synthetic record")
+            if generated:
+                key = report["id"] = issued_id(spec, body)
+                observer = Sink(observe_url.replace("{id}", key), secret)
+                report["before"] = read_counter(observer, field)
             event = client.transition(key, state, copies=copies)["event"]
             report["event"] = event
             deadline = time.monotonic() + 12

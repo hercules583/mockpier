@@ -114,7 +114,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if op == "kit":
                 return self.reply(200, kit(spec), "application/zip", f"MockPier-{key}.zip")
             if op == "postman":
-                return self.reply(200, collection(spec), JSON, f"{key}.postman_collection.json")
+                base = f"http://127.0.0.1:{port}/s/{name}/{key}"
+                return self.reply(200, collection(spec, base), JSON, f"{key}.postman_collection.json")
             if op == "spec":
                 return self.reply(200, spec, JSON, f"{key}.mockpier.json")
             if op == "report":

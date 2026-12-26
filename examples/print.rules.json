@@ -1,0 +1,25 @@
+{
+  "name": "Print queue", "slug": "press",
+  "flows": {
+    "/v1/print-jobs": {
+      "key": "job_id", "read": "/v1/print-jobs/{id}",
+      "required": {"copies": "positive", "color": "boolean"},
+      "initial": "queued", "states": {"queued": ["cancelled"], "cancelled": []},
+      "actions": [{"method": "POST", "path": "/v1/print-jobs/{id}/cancel", "to": "cancelled"}]
+    }
+  },
+  "tests": [{
+    "name": "Queue a job once, protect the original and cancel once",
+    "steps": [
+      {"name":"Reject zero copies","request":["POST","/v1/print-jobs"],"body":{"job_id":"J0","copies":0,"color":true},"expect":{"code":422,"body.error":"copies: expected positive"}},
+      {"name":"No orphan","request":["GET","/v1/print-jobs/J0"],"expect":{"code":404}},
+      {"name":"Reject integer color","request":["POST","/v1/print-jobs"],"body":{"job_id":"J1","copies":2,"color":1},"expect":{"code":422,"body.error":"color: expected boolean"}},
+      {"name":"Queue color copies","request":["POST","/v1/print-jobs"],"body":{"job_id":"J1","copies":5,"color":true},"expect":{"code":202}},
+      {"name":"Reject overwrite","request":["POST","/v1/print-jobs"],"body":{"job_id":"J1","copies":7,"color":false},"expect":{"code":409}},
+      {"name":"Original print settings survived","request":["GET","/v1/print-jobs/J1"],"expect":{"code":200,"body.data":{"job_id":"J1","copies":5,"color":true,"status":"queued"}}},
+      {"name":"Cancel job","request":["POST","/v1/print-jobs/J1/cancel"],"expect":{"code":200,"body.data.status":"cancelled"}},
+      {"name":"Reject second cancellation","request":["POST","/v1/print-jobs/J1/cancel"],"expect":{"code":409}},
+      {"name":"Read final state","request":["GET","/v1/print-jobs/J1"],"expect":{"code":200,"body.data.status":"cancelled"}}
+    ]
+  }]
+}

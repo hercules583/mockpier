@@ -1,0 +1,10 @@
+{
+  "request": {
+    "method": "POST", "path": "/v1/print-jobs",
+    "body": {"job_id": "PRINT-109", "copies": 8, "color": false}
+  },
+  "response": {
+    "status": 202,
+    "body": {"data": {"job_id": "PRINT-109", "copies": 8, "color": false, "status": "queued"}}
+  }
+}

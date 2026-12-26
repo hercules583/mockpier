@@ -38,11 +38,14 @@ def host(folder, port=0):
         proc.communicate(timeout=8)
 
 
-def call(port, method, path, expected, body=None):
+def call(port, method, path, expected, body=None, *, base='/s/demo/seats', key=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
     try:
         payload = json.dumps(body) if body else None
-        conn.request(method, "/s/demo/seats" + path, payload, {"Content-Type": "application/json"})
+        headers = {"Content-Type": "application/json"}
+        if key is not None:
+            headers["Idempotency-Key"] = key
+        conn.request(method, base + path, payload, headers)
         reply = conn.getresponse()
         result = json.loads(reply.read())
         if reply.status != expected:

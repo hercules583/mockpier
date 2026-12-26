@@ -1,0 +1,25 @@
+{
+  "name": "Library transfers", "slug": "books",
+  "flows": {
+    "/v2/transfers": {
+      "required": {"book_code": "string", "to_branch": "string", "units": "positive"},
+      "initial": "queued", "states": {"queued": ["sent"], "sent": []},
+      "actions": [{"method": "POST", "path": "/v2/requests/{id}/send", "to": "sent"}]
+    }
+  },
+  "tests": [{
+    "name": "Retry a transfer and dispatch only the first of two requests",
+    "steps": [
+      {"name":"Reject zero books","request":["POST","/v2/transfers"],"body":{"book_code":"B-7","to_branch":"West","units":0},"expect":{"code":422}},
+      {"name":"Request two books","request":["POST","/v2/transfers"],"body":{"book_code":"B-7","to_branch":"West","units":2},"key":"retry-a","capture":"first","expect":{"code":202}},
+      {"name":"Retry returns original number","request":["POST","/v2/transfers"],"body":{"book_code":"B-7","to_branch":"West","units":2},"key":"retry-a","expect":{"code":202,"body.receipt.transferId":"${first}"}},
+      {"name":"Reuse key with different quantities","request":["POST","/v2/transfers"],"body":{"book_code":"B-7","to_branch":"West","units":9},"key":"retry-a","expect":{"code":409}},
+      {"name":"Request another book","request":["POST","/v2/transfers"],"body":{"book_code":"B-8","to_branch":"South","units":1},"capture":"second","expect":{"code":202}},
+      {"name":"First destination and count survive retries","request":["GET","/v2/requests/${first}"],"expect":{"code":200,"body.data":{"number":"${first}","ref":"B-7","destination":"West","count":2,"state":"queued"}}},
+      {"name":"Send first","request":["POST","/v2/requests/${first}/send"],"expect":{"code":200,"body.data.state":"sent"}},
+      {"name":"Block repeat dispatch","request":["POST","/v2/requests/${first}/send"],"expect":{"code":409}},
+      {"name":"First stays sent","request":["GET","/v2/requests/${first}"],"expect":{"code":200,"body.data.state":"sent"}},
+      {"name":"Second stays queued","request":["GET","/v2/requests/${second}"],"expect":{"code":200,"body.data":{"number":"${second}","ref":"B-8","destination":"South","count":1,"state":"queued"}}}
+    ]
+  }]
+}

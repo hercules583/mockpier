@@ -3,12 +3,11 @@ import sqlite3
 import threading
 import logging
 import time
-import re
 import uuid
 import hashlib
 
 from . import engine
-from .contract import ident, number, pack, unpack, require, Problem
+from .contract import ident, is_run_room, number, pack, unpack, require, Problem
 
 
 class Store:
@@ -88,7 +87,7 @@ class Store:
         ident(name, "room")
         with self.lock, self.db:
             row = self.db.execute("SELECT doc FROM rooms WHERE name=?", (name,)).fetchone()
-            if re.fullmatch(r"mp-run-[a-f0-9]{32}", name):
+            if is_run_room(name):
                 lease = self.db.execute("SELECT expires FROM leases WHERE name=?", (name,)).fetchone()
                 require(row and lease and lease[0] > time.time(), "Test room expired or removed", 410)
             if row:
