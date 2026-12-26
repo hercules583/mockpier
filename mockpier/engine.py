@@ -141,7 +141,11 @@ def insert(s, body, now, preset=None):
     spec = s["spec"]
     check_fields(spec["required"], body)
     require(len(pack(body)) <= 16384, "Record exceeds 16 KiB", 413)
-    key = ident(body.get(spec["key"]), spec["key"])
+    if "server_id" in spec:
+        require(spec["server_id"].split(".")[-1] not in body, "ID is assigned by the sandbox", 422)
+        key = "mp-" + uuid.uuid4().hex
+    else:
+        key = ident(body.get(spec["key"]), spec["key"])
     require(key not in s["items"], "ID already exists", 409)
     require(len(s["items"]) < MAX_ITEMS, "Room full. Use a new room", 409)
     obj = {"id": key, "state": preset or spec["initial"], "version": 1, "input": body, "updated": now}
@@ -163,7 +167,9 @@ def perform(s, method, path, body, now):
             check_fields(r.get("required", {}), body)
             return r.get("status", 200), render(r.get("body", {}), {"input": body, "path": {}})
     if method == "POST" and path == spec.get("create"):
-        return spec.get("created_status", 201), response(spec, insert(s, body, now))
+        obj = insert(s, body, now)
+        result = render(spec["create_response"], obj) if "create_response" in spec else response(spec, obj)
+        return spec.get("created_status", 201), result
     if method == "GET" and "read" in spec:
         params = match(spec["read"], path)
         if params is not None:
@@ -282,7 +288,9 @@ def seed(s, groups, now):
         require(state in spec["states"], "Unknown seed state")
         for _ in range(number(g.get("count", 1), 1, 100)):
             require(len(rows) < 100, "Seed up to 100 at a time")
-            body = {**spec["sample"], **g.get("set", {}), spec["key"]: f"{prefix}-{len(rows)+1:03d}"}
+            body = {**spec["sample"], **g.get("set", {})}
+            if "server_id" not in spec:
+                body[spec["key"]] = f"{prefix}-{len(rows)+1:03d}"
             obj = insert(s, body, now, state)
             rows.append(response(spec, obj))
             if g.get("notify") is True:

@@ -64,7 +64,7 @@ The probe uses new IDs, quantities and flags. It can detect crossed records. It 
 | Request | Use a flat JSON object with up to 100 named string, number or boolean values. Use simple identifier keys. Request values are replaced with synthetic values. |
 | Identity and lookup | A single string ID candidate is suggested. Multiple or missing candidates get a temporary `mockpier_id` and a warning. Confirm `key`, the actual GET `read` path with `{id}` and `required` types in the original POST flow. The key is always required. |
 | Response | Provide a 2xx JSON object with a body. Same-name fields with exactly equal types and values bind to input, even inside nested objects. A response-only `status` or `state` may supply one short initial state label. Confirm `initial` explicitly. Numeric integer or boolean envelope fields named `code`, `ok` or `success` can remain literal. |
-| Uncertainty | Unmatched fields become null with a path in `report.sample.unmapped` and block automated delivery. Headers are ignored and nonempty headers require review. Use a full design for renamed fields, nested request objects, arrays, server-generated IDs, multiple state fields or distinct create/read responses. |
+| Uncertainty | Unmatched fields become null with a path in `report.sample.unmapped` and block automated delivery. Headers are ignored and nonempty headers require review. Supply a [creation and lookup recording](#recorded-creation-and-lookup) for renamed fields and server-generated IDs. Use a full design for nested input, arrays or distinct lifecycle fields. |
 | Privacy | Remove credentials, personal data, identifying paths, sensitive state labels and codes first. Paths, field names, status labels, supported envelope flags and codes are preserved. Explicit brief content and test bodies can ship with the ZIP. |
 
 For acceptance, keep the original sample and add a [partial brief](../examples/print.rules.json). The example assumes a 409 conflict for a duplicate, a POST cancel action and a GET response shaped like the original creation result. Apply those choices only when they match your provider. Each case needs an independent expected result. Repeat a business operation and check the resulting record after a rejection.
@@ -76,6 +76,34 @@ python examples/measure_print.py
 ```
 
 An agent can use `--brief -` to send just the JSON rules on stdin or pass a single object with `request`, `response`, `flows` and `tests` to `design -`. Never supply both stdin arguments. One sample can confirm one collection. Use a full brief for linked collections. The probe, smoke test and authored cases run in separate spaces.
+
+## Recorded creation and lookup
+
+When the provider issues the ID, keep the original POST and the subsequent GET together. Try the [HAR](../examples/transfers/transfer.har) or replace it with [Postman JSON](../examples/transfers/transfer.postman_collection.json) in the same command. The [rules](../examples/transfers/rules.json) are a separate, portable example of what an agent writes from the requirement.
+
+```sh
+python -m mockpier design examples/transfers/transfer.har --brief examples/transfers/rules.json --out .mockpier-books
+python -m mockpier check --spec .mockpier-books/templates/books.json --case .mockpier-books/cases/01.json
+python examples/measure_transfers.py
+```
+
+For direct access keep a separate `python -m mockpier host` process running. Repeat the first command in another terminal with a fresh output directory and `--install --room branch-west`. Use the `base` in the resulting report. Send a new POST with `{"book_code":"K-8","to_branch":"North","units":4}` and header `Idempotency-Key: example-1` to `/v2/transfers`. Take `receipt.transferId` from the 202 response. GET `/v2/requests/<returned ID>` must show `data.destination` equal to `North` and `data.count` equal to 4. Reuse the key with a changed quantity to get 409. The exported Postman collection saves `mockpierId` on creation. Run its requests in order.
+
+### What the recording can establish
+
+- Use a redacted JSON HAR with decoded request and response text, or a flat Postman collection with exactly one saved response per selected item. Postman uses the saved `originalRequest` when present. Two entries are selected by default. For a longer file put e.g. `"entries": [2, 4]` at the top of the separate brief. Numbers start at 1. `report.sample.selected_entries` and `skipped_entries` identify scope without copying unrelated URLs. Only the selected pair is covered.
+- Alternatively extend the [relative POST format](../examples/print.sample.json) with a `lookup` object containing its own `request` (GET and relative `path`) and `response` (200 and JSON `body`). Keep rules separate with `--brief`.
+- Use one origin and concrete paths. The POST needs 1–100 flat scalar fields and a successful JSON object response. One string in that response must match the final segment of the GET URL and be absent from the input. The GET needs a 200 JSON object and no body. One short `state` or `status` value can occur in both responses. Confirm the initial state and required fields. A change between samples needs an explicit transition in a full design.
+- Remove all sensitive data first, including in paths and unused entries. Remove authentication, cookies, query strings, scripts and custom headers. Transport headers such as Content-Type and User-Agent are discarded. The importer does not call recorded hosts or run scripts. Paths, field names, state labels and supported envelope codes can be retained. Keep the brief and cases synthetic.
+- A field with a matching name, value and JSON type is preferred. Otherwise a unique equal value of the same type suggests a mapping. Review `report.sample.bindings`, `ambiguous` and `unmapped`. For a tie supply e.g. `"aliases": {"read.data.ref":"book_code","read.data.destination":"to_branch"}` under the POST flow. The prefixes `create.` and `read.` select the response. A conflict with the recording stops import. Unresolved fields remain null and block automated delivery.
+
+### Proving the field mapping
+
+In a POST step use `"capture":"first"`. In the same case use `"request":["GET","/v2/requests/${first}"]` and `"expect":{"code":200,"body.data.number":"${first}","body.data.destination":"North","body.data.count":4,"body.data.ref":"K-8"}`. The runner reads the declared ID after a successful creation. References work in request paths, assertion keys and values, and `args.id`. Unknown or repeated capture names fail. An ID alone does not count as a business observation.
+
+Every case for an issued ID needs a business assertion on a GET using a captured ID. For each renamed field, supply a fresh value distinct from every other input in that request. Independently assert the corresponding value on the creation or lookup response. Dotted assertions and assertions on the enclosing object both work. Missing evidence appears under `report.sample.unverified_aliases` and leaves the design at REVIEW. A swapped value fails. The synthetic two-record probe cannot clear this check.
+
+A full design can also specify `"server_id":"receipt.transferId"` and `"create_response":{"receipt":{"transferId":"{{id}}"}}`. Leave the issued field out of `sample` and omit `key`. Use `response` for reads and actions. This mode supports one collection without child resources or state variants. The generated ID format is local to MockPier. Confirm provider formats and retry rules separately.
 
 ### A complete service definition
 
@@ -101,7 +129,7 @@ Save this JSON in its own directory or paste it into **Partner kits → Review a
 }
 ```
 
-- `create` is a literal POST path. `read` is a GET path with one `{id}`. Put the ID in a top-level field named by `key`. Names and IDs use 1–64 ASCII letters, digits, hyphens and underscores, beginning with a letter or digit.
+- `create` is a literal POST path. `read` is a GET path with one `{id}`. For client-assigned IDs, put the ID in a top-level field named by `key`. Names and IDs use 1–64 ASCII letters, digits, hyphens and underscores, beginning with a letter or digit.
 - `states` lists legal next states. Empty lists are terminal. `actions` lets the simulated API trigger transitions, e.g. `{"method":"POST","path":"/orders/{id}/refund","to":"refunding"}`. A controller transition outside the graph returns 409. Fixtures may start in any declared state.
 - Required input types are `string`, `positive` (integer greater than zero), `integer`, `number`, `boolean`, `array`, `object` and `any` (non-null). The input is a JSON object. Other fields are accepted. Validation errors return 422. Unknown records and routes return 404. Templates do not validate a complete JSON Schema.
 - `response` maps the creation and lookup result. `created_status` defaults to 201. `variants` can replace the response for selected states. A placeholder must be the **entire** string. Values keep their JSON types. Paths use dot notation and missing values become null. No code is evaluated. `{{input}}` contains submitted fields, `{{id}}` the identifier, `{{state}}` the state and `{{version}}` a monotonically increasing version. `{{path.name}}` is available for named static path parameters.

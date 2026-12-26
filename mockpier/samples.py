@@ -15,7 +15,8 @@ def _example(fields, key, index):
     for i, (name, kind) in enumerate(fields.items()):
         n = i * 2 + index
         body[name] = {"string": f"test-{n}", "integer": n, "number": n + .5, "boolean": (i + index) % 2 == 1}[kind]
-    body[key] = f"TEST-{index}"
+    if key is not None:
+        body[key] = f"TEST-{index}"
     return body
 
 

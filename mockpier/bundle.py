@@ -10,7 +10,7 @@ from .contract import validate
 ROOT = Path(__file__).parent
 FILES = ["__init__.py", "__main__.py", "contract.py", "engine.py", "store.py", "importer.py",
          "bundle.py", "hooks.py", "server.py", "client.py", "runner.py", "mcp.py",
-         "runtime.py", "agent.py", "evidence.py", "host.py", "design.py", "samples.py",
+         "runtime.py", "agent.py", "evidence.py", "host.py", "design.py", "samples.py", "recordings.py",
          "static/index.html", "static/app.js", "static/style.css", "static/mark.svg"]
 
 
@@ -20,7 +20,7 @@ def pretty(obj):
 
 def requests_for(spec):
     sample = spec.get("sample", {})
-    key = sample.get(spec.get("key"))
+    key = "{{mockpierId}}" if spec.get("server_id") else sample.get(spec.get("key"))
     if key:
         yield "POST", spec["create"], sample
         yield "GET", spec["read"].replace("{id}", key), None
@@ -39,7 +39,19 @@ def collection(spec, base=None):
         if body is not None and method != "GET":
             request["header"].append({"key": "Content-Type", "value": "application/json"})
             request["body"] = {"mode": "raw", "raw": pretty(body)}
-        items.append({"name": method + " " + path, "request": request})
+        item = {"name": method + " " + path, "request": request}
+        if spec.get("server_id") and method == "POST" and path == spec["create"]:
+            # Only the validated field names enter this fixed local collection script.
+            parts = json.dumps(spec["server_id"].split("."))
+            item["event"] = [{"listen": "test", "script": {"type": "text/javascript", "exec": [
+                'pm.collectionVariables.unset("mockpierId");',
+                'if (pm.response.code >= 200 && pm.response.code < 300) {',
+                f'  const id = {parts}.reduce((o, k) => o[k], pm.response.json());',
+                '  if (typeof id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id)) throw Error("Missing ID");',
+                '  pm.collectionVariables.set("mockpierId", id);',
+                '}',
+            ]}}]
+        items.append(item)
     return {
         "info": {"name": spec["name"] + " · MockPier",
                  "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},

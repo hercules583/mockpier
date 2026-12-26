@@ -102,6 +102,14 @@ def check_schema(fields):
             and v in KINDS for k, v in fields.items()), "Invalid required field types")
 
 
+def issued_id(spec, payload):
+    """Resolve only the declared dotted path. Never guess an ID from another field."""
+    for part in spec["server_id"].split("."):
+        require(isinstance(payload, dict) and part in payload, "Issued ID missing at " + spec["server_id"])
+        payload = payload[part]
+    return ident(payload, "issued ID")
+
+
 def validate(spec):
     require(isinstance(spec, dict) and len(pack(spec)) < 300_000, "Expected a contract under 300 KB")
     spec = copy.deepcopy(spec)
@@ -126,7 +134,21 @@ def validate(spec):
         register("GET", spec.get("read"))
         require("{" not in spec["create"] and spec["read"].count("{") == 1
                 and "{id}" in spec["read"], "Use a literal create path and {id} in read")
-        key = ident(spec.get("key"), "key")
+        if "server_id" in spec:
+            require("key" not in spec and not spec.get("resources") and not spec.get("variants"),
+                    "Use one server-issued collection without key, variants or children")
+            address = spec["server_id"]
+            require(isinstance(address, str) and 0 < len(address) <= 512, "Specify a server_id response path")
+            node = spec.get("create_response", spec.get("response", DEFAULT_RESPONSE))
+            for part in address.split("."):
+                ident(part, "ID field")
+                require(isinstance(node, dict) and part in node, "Missing server_id in creation response")
+                node = node[part]
+            require(node == "{{id}}", "server_id must point to {{id}}")
+            require(spec.get("created_status") not in (204, 205), "A generated ID needs a response body")
+        else:
+            require("create_response" not in spec, "create_response requires server_id")
+            key = ident(spec.get("key"), "key")
         states = spec.get("states")
         require(isinstance(states, dict) and 1 <= len(states) <= 48, "Expected 1-48 states")
         for state, targets in states.items():
@@ -137,7 +159,10 @@ def validate(spec):
         check_schema(spec.setdefault("required", {}))
         sample = spec.get("sample")
         check_fields(spec["required"], sample)
-        ident(sample.get(key), key)
+        if "server_id" in spec:
+            require(address.split(".")[-1] not in sample, "Do not send a server-issued ID")
+        else:
+            ident(sample.get(key), key)
         require(len(pack(sample)) <= 16384, "Sample exceeds 16 KiB")
         variants = spec.get("variants", {})
         require(isinstance(variants, dict) and set(variants) <= set(states), "Invalid variants")
@@ -159,7 +184,7 @@ def validate(spec):
     for alias, child in extras.items():
         ident(alias, "resource")
         require("create" in spec and isinstance(child, dict) and "create" in child
-                and not child.get("resources") and not child.get("routes") and not child.get("links"),
+                and "server_id" not in child and not child.get("resources") and not child.get("routes") and not child.get("links"),
                 "Additional resources must be flat create/read pairs, with optional actions")
         require(child.get("slug") == alias and alias != spec["slug"], "Use a distinct slug matching the resource")
         child = extras[alias] = validate(child)

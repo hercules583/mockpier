@@ -43,7 +43,23 @@ python -m mockpier design examples/print.sample.json --brief examples/print.rule
 - **要长期直连**时，先在独立进程运行 `python -m mockpier host`，在上面的生成命令后追加 `--install --room print-ci`。验收通过后，`.mockpier-print/postman.json` 指向 `http://127.0.0.1:7319/s/print-ci/press`。已有输出目录时换一个新目录。
 - **想看失败怎么被拦住**，运行 `python examples/measure_print.py`。脚本用临时数据库独立查单，验证零份工单被错误接收时验收会失败，再检查重启和离线复跑。运行后自动清理。
 
-首版支持带字符串编号、请求体字段为简单值的单个 JSON POST，响应可嵌套对象。查询路径、必填项和取消规则都需要独立依据。样例不会发给第三方。[输入限制](docs/guide.md#start-with-one-post-exchange) · [本轮实测](docs/validation.md#print-jobs)
+单组样例支持带字符串编号、请求体字段为简单值的单个 JSON POST，响应可嵌套对象。查询路径、必填项和取消规则都需要独立依据。样例不会发给第三方。[输入限制](docs/guide.md#start-with-one-post-exchange) · [印刷工单实测](docs/validation.md#print-jobs)
+
+## 编号由对方生成，怎么接着查单
+
+把一份脱敏的[浏览器 HAR](examples/transfers/transfer.har) 或[保存了响应的 Postman 集合](examples/transfers/transfer.postman_collection.json)交给智能体。要有创建和按编号查询两条记录。
+
+> 用这份图书调拨记录建沙箱。数量必须大于零。同一请求重试要拿到原单号，不能换数量。建两单，只发第一单，重复发货要拦住。查回两单核对目的馆、册数和状态。
+
+MockPier 从创建回执取出 `receipt.transferId`，再按新编号查单。`to_branch` 对应查询结果的 `data.destination`。不必自己编单号、重写两份响应或手抄查询地址。智能体负责按需求写[规则和独立用例](examples/transfers/rules.json)。可以先用示例跑一遍。
+
+```sh
+python -m mockpier design examples/transfers/transfer.har --brief examples/transfers/rules.json --out .mockpier-books
+```
+
+- **临时验收**会跑 10 步，通过后生成 `books.zip`。只有记录时省略 `--brief` 和它的参数，得到待确认草稿。改名字段只对上样例值，或只检查状态，都会留下待核对项。
+- **长期直连**先单独启动 `python -m mockpier host`，在生成命令后追加 `--install --room branch-west`，用一个新的输出目录。服务进程保留时，自动化直接访问 `http://127.0.0.1:7319/s/branch-west/books`。导出的 Postman 集合按创建、查询的顺序运行。
+- **复测重启和错误规则**用 `python examples/measure_transfers.py`。脚本会启动独立的本机测试服务并在结束后清理。多余记录可用序号选择，无须手工拆文件。[输入范围与取号用法](docs/guide.md#recorded-creation-and-lookup) · [验证记录](docs/validation.md#library-transfers)
 
 ## 用浏览器操作
 

@@ -10,6 +10,7 @@ from .host import wait_ready
 from .importer import draft, read_document, resource_name
 from .runner import check
 from .samples import from_exchange
+from .recordings import from_recording, is_recording, unverified_aliases
 from .runtime import sandbox
 
 
@@ -25,7 +26,7 @@ def compile_brief(brief, base=None):
         spec["name"] = brief["name"]
     by_path = {r["create"]: r for r in [spec, *spec.get("resources", {}).values()] if "create" in r}
     for index, (path, fields) in enumerate(flows.items()):
-        allowed = {"key", "required", "sample", "initial", "states", "read", "response",
+        allowed = {"key", "server_id", "create_response", "required", "sample", "initial", "states", "read", "response",
                    "webhook", "created_status", "variants", "actions", "link"}
         require(isinstance(fields, dict) and set(fields) <= allowed, f"Unknown flow setting on {path}")
         if base is not None:
@@ -65,7 +66,16 @@ def _prepare(document, brief_path, slug):
     require(isinstance(raw, dict), "Expected a JSON object")
     warnings = []
     exchange = None
-    if "request" in raw and "response" in raw:
+    if is_recording(raw):
+        brief = unpack(_source(brief_path)) if brief_path else {}
+        require(isinstance(brief, dict), "Provide a JSON brief for the recording")
+        require(not ({"flows", "tests", "questions"} & set(raw)), "Use --brief for recording rules")
+        require("entries" not in brief or isinstance(brief["entries"], list), "Use an array of entry numbers")
+        exchange = from_recording(raw, slug or brief.get("slug", "partner"),
+                                  brief.get("flows", {}), brief.get("entries"))
+        spec = compile_brief({k: v for k, v in brief.items() if k not in ("flows", "entries")}, exchange["spec"])
+        warnings = exchange["warnings"]
+    elif "request" in raw and "response" in raw:
         inline = {k: v for k, v in raw.items() if k not in ("request", "response")}
         require(not (inline and brief_path), "Supply inline rules or --brief, not both")
         brief = unpack(_source(brief_path)) if brief_path else inline
@@ -128,10 +138,17 @@ def build(document, output, *, brief=None, slug=None, install=False, room="demo"
         if run["kind"] != "case":
             continue
         observation = next((c for c in run["checks"] if "observation_ms" in c), None)
-        if observation is None and run["ok"]:
+        if spec.get("server_id") and run["ok"] and not any(c.get("readback") for c in run["checks"]):
+            warnings.append(f"{run['name']} needs a GET by captured ID with a business field assertion")
+        elif observation is None and run["ok"]:
             warnings.append(f"{run['name']} needs a dynamic response field or stored result assertion")
         if first is None and observation:
             first = {"case": run["name"], "step": observation["name"], "ms": observation["observation_ms"]}
+    if exchange and "original" in exchange:
+        missing = unverified_aliases(exchange, tests, runs)
+        exchange["sample"]["unverified_aliases"] = missing
+        if missing:
+            warnings.append("Assert renamed fields using distinct new values: " + ", ".join(missing))
     if runs[0]["static_routes"]:
         warnings.append("Static samples require review")
     verdict = "FAIL" if not ok else "REVIEW" if questions or warnings else "PASS"

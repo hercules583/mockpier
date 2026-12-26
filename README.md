@@ -42,7 +42,23 @@ python -m mockpier design examples/print.sample.json --brief examples/print.rule
 - **Persistent URL** — keep `python -m mockpier host` running separately. Append `--install --room print-ci` to the design command with a fresh output directory. After acceptance, the workspace Postman collection points to `http://127.0.0.1:7319/s/print-ci/press`.
 - **See it fail on purpose** — run `python examples/measure_print.py`. An independent HTTP client checks the original order, a broken rule, a same-port restart and a replay from an extracted ZIP. The script cleans up its local host and data.
 
-The first version handles one successful POST with a flat scalar request, a string identifier and a JSON object response that may contain nested objects. Confirm the lookup path, required fields and cancellation rules independently. [Input guide](docs/guide.md#start-with-one-post-exchange) · [Test evidence](docs/validation.md#print-jobs)
+The single-exchange importer handles one successful POST with a flat scalar request, a string identifier and a JSON object response that may contain nested objects. Confirm the lookup path, required fields and cancellation rules independently. [Input guide](docs/guide.md#start-with-one-post-exchange) · [Test evidence](docs/validation.md#print-jobs)
+
+## When the provider assigns the ID
+
+Give your agent a redacted [HAR](examples/transfers/transfer.har) or a [Postman collection with saved responses](examples/transfers/transfer.postman_collection.json). Include the creation and the subsequent lookup.
+
+> Model library transfers. Require a positive quantity. Retrying the same request must return the original ID. Reject a changed quantity on retry. Create two transfers, dispatch only the first and reject a second dispatch. Read back both destinations, quantities and states.
+
+MockPier takes `receipt.transferId` from the new receipt, builds the lookup path and maps `to_branch` to `data.destination`. Your agent supplies the [business rules and independent expectations](examples/transfers/rules.json). Try the example in a new output directory.
+
+```sh
+python -m mockpier design examples/transfers/transfer.har --brief examples/transfers/rules.json --out .mockpier-books
+```
+
+- **Temporary run** executes ten steps and includes them in `books.zip` on success. Omit the brief for a draft. A status check alone cannot confirm renamed fields. Test them with distinct new values.
+- **Persistent endpoint** keeps a separate `python -m mockpier host` running. Add `--install --room branch-west` to the design command. Use `http://127.0.0.1:7319/s/branch-west/books` from your client or run the exported Postman requests in order.
+- **Test recovery and a broken rule** with `python examples/measure_transfers.py`. This script starts and removes its own local host. Select entries by number for longer exports. [Import and capture guide](docs/guide.md#recorded-creation-and-lookup) · [Test evidence](docs/validation.md#library-transfers)
 
 ## Explore the dashboard
 

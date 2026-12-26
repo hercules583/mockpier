@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 
 from .client import Client
 from .bundle import requests_for
-from .contract import DEFAULT_RESPONSE, METHODS, Problem, match, require, same_json, valid_path
+from .contract import DEFAULT_RESPONSE, METHODS, Problem, ident, issued_id, match, require, same_json, valid_path
 
 SAFE_COMMANDS = ("transition", "advance", "resend", "sync", "rule", "seed", "reject", "fault")
 
@@ -48,11 +48,11 @@ def has_value(value):
     return value is not None
 
 
-def observed_field(resource, expected):
+def observed_field(resource, expected, kind):
     """Literal labels, HTTP codes and null placeholders are not business observations."""
     def dynamic_path(node, parts, value):
         if isinstance(node, str) and re.fullmatch(r"\{\{(?:state|version|id|input(?:\.[\w.-]+)?)\}\}", node):
-            return has_value(value)
+            return has_value(value) and not (resource.get("server_id") and node == "{{id}}")
         if parts:
             key, *tail = parts
             if isinstance(node, dict) and key in node:
@@ -68,9 +68,50 @@ def observed_field(resource, expected):
         return False
 
     templates = [resource.get("response", DEFAULT_RESPONSE), *resource.get("variants", {}).values()]
+    if kind == "create" and "create_response" in resource:
+        templates = [resource["create_response"]]
     return any(value is not None and (k == "body" or k.startswith("body."))
                and all(dynamic_path(t, k.split(".")[1:], value) for t in templates)
                for k, value in expected.items())
+
+
+def resolve_step(step, saved):
+    """Substitute only identifiers from successful creates within this one case."""
+    allowed = {"name", "expect"}
+    if "request" in step:
+        allowed.update({"request", "body", "key", "capture"})
+    elif "op" in step:
+        allowed.update({"op", "args"})
+    require(set(step) <= allowed, "Unknown test setting: " + ", ".join(sorted(set(step) - allowed)))
+
+    def substitute(text):
+        def get(match):
+            name = match.group(1)
+            require(name in saved, f"Unknown capture {name}")
+            return saved[name]
+
+        result = re.sub(r"\$\{([\w-]+)\}", get, text)
+        require("${" not in result, "Invalid capture reference")
+        return result
+
+    def expected(obj):
+        if isinstance(obj, dict):
+            values = {substitute(k): expected(v) for k, v in obj.items()}
+            require(len(values) == len(obj), "Duplicate assertion after resolving captured IDs")
+            return values
+        if isinstance(obj, list):
+            return [expected(v) for v in obj]
+        return substitute(obj) if isinstance(obj, str) else obj
+
+    result = dict(step)
+    if "request" in step:
+        method, path = step["request"]
+        result["request"] = [method, substitute(path)]
+    if "expect" in step:
+        result["expect"] = expected(step["expect"])
+    if "op" in step and "id" in step.get("args", {}):
+        result["args"] = dict(step["args"], id=substitute(step["args"]["id"]))
+    return result
 
 
 def execute(client, steps, spec=None, started_at=None):
@@ -78,6 +119,7 @@ def execute(client, steps, spec=None, started_at=None):
     if spec is None:
         spec = client.service_data()["spec"]
     checks = []
+    saved = {}
     seen_dynamic = False
     for i, step in enumerate(steps):
         started = time.monotonic()
@@ -87,18 +129,28 @@ def execute(client, steps, spec=None, started_at=None):
         item = {"name": label, "ok": True}
         observed = False
         try:
+            step = resolve_step(step, saved)
             if "request" in step:
                 require("op" not in step, "Use either request or op in each step")
                 method, path = step["request"]
                 require(method in METHODS, "Unsupported HTTP method")
                 kind, resource = route_kind(spec, method, path)
                 item.update(route=kind, method=method, path=path)
+                if "capture" in step:
+                    name = ident(step["capture"], "capture name")
+                    require(kind == "create" and resource.get("server_id"), "Capture needs a server-issued create")
+                    require(name not in saved, f"Duplicate capture {name}")
                 code, body = client.api(method, path, step.get("body"), step.get("key"))
                 item["status"] = code
                 expect({"code": code, "body": body}, step.get("expect"))
+                if "capture" in step:
+                    require(200 <= code < 300, "Cannot capture a failed creation")
+                    saved[name] = issued_id(resource, body)
                 if kind != "static" and 200 <= code < 300:
                     seen_dynamic = True
-                    observed = observed_field(resource, step["expect"])
+                    observed = observed_field(resource, step["expect"], kind)
+                    if kind == "read" and observed and saved:
+                        item["readback"] = match(resource["read"], path)["id"] in saved.values()
             elif "op" in step:
                 require(step["op"] in SAFE_COMMANDS, "Unsupported test action")
                 result = client.command(step["op"], **step.get("args", {}))
@@ -129,12 +181,16 @@ def smoke_steps(spec):
                           "body": sample if isinstance(sample, dict) else {},
                           "expect": {"code": route.get("status", 200)}})
         return steps
-    key = spec["sample"][spec["key"]]
+    key = "${created}" if "server_id" in spec else spec["sample"][spec["key"]]
     p = spec["read"].replace("{id}", key)
     create = {"request": ["POST", spec["create"]], "body": spec["sample"], "key": "check",
               "expect": {"code": spec.get("created_status", 201)}}
+    first, replay = dict(create), dict(create)
+    if "server_id" in spec:
+        first["capture"] = "created"
+        replay["expect"] = {**create["expect"], "body." + spec["server_id"]: key}
     steps.extend([
-        {"name": "Create", **create}, {"name": "Idempotent replay", **create},
+        {"name": "Create", **first}, {"name": "Idempotent replay", **replay},
         {"name": "Read", "request": ["GET", p], "expect": {"code": 200}},
         {"name": "Arm one failure", "op": "fault", "args": {"status": 503}},
         {"name": "Outage", "request": ["GET", p], "expect": {"code": 503}},
@@ -153,7 +209,7 @@ def smoke_steps(spec):
         ])
     for alias, resource in [(None, spec), *spec.get("resources", {}).items()]:
         sample = dict(resource["sample"])
-        rid = sample[resource["key"]]
+        rid = sample[resource["key"]] if alias else key
         prefix = resource["create"]
         if alias:
             link = spec.get("links", {}).get(alias)
@@ -223,9 +279,11 @@ def regression_case(service, key):
     require(changes, "Choose an API-created record with 1-32 state changes")
     spec = service["spec"]
     synthetic = spec["sample"]
-    ref = synthetic[spec["key"]]
+    ref = "${replay}" if "server_id" in spec else synthetic[spec["key"]]
     steps = [{"name": "Create synthetic record", "request": ["POST", spec["create"]],
               "body": synthetic, "expect": {"code": spec.get("created_status", 201)}}]
+    if "server_id" in spec:
+        steps[0]["capture"] = "replay"
     delivered = None
     count = delay = 0
     for version, change in enumerate(changes, 2):

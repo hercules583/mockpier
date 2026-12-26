@@ -1,5 +1,50 @@
 # MockPier 验收记录
 
+## Library transfers
+
+2026-12-26 · Linux · Python 3.12.16 · 本机回环地址 · 合成图书调拨
+
+> 数量必须大于零。同一请求重试应拿到原单号，不能换数量。建两单，只发第一单，重复发货要被拒绝。查回两单核对目的馆、册数和状态。
+
+**输入与步骤**　使用一份[HAR](../examples/transfers/transfer.har) 或[带响应的 Postman 集合](../examples/transfers/transfer.postman_collection.json)和上面一句话。旧版 `8d6316a` 不认 HAR，只给 POST 会产生临时 `mockpier_id`，按原请求下单返回 400。现在智能体写一份[规则和用例](../examples/transfers/rules.json)，运行一次 `design`。不改原文件，不填客户端编号，不抄查询模板，不手工复制回执。含额外请求的导出可在规则中指定序号。用合成材料试验，未向用户追问。已有常驻进程时只追加安装参数，首次启用需单独启动一次主机。
+
+**尚需服务商确认**　样例能说明创建路径、202 回执、编号位置和一次 200 查询。三个输入字段都必填、册数为正整数、无效数量返回 422、相同 `Idempotency-Key` 的异参请求返回 409、发货接口是 `POST /v2/requests/{id}/send`、状态从 `queued` 变为 `sent` 和重复发货返回 409，均是本次合成合同的约定。实际发号格式、签名和回调协议未验证。应用到其他服务时把未知项写进 `questions`。
+
+### 复跑与计时
+
+```sh
+python -m mockpier design examples/transfers/transfer.har --brief examples/transfers/rules.json --out .mockpier-books
+python -m mockpier check --spec .mockpier-books/templates/books.json --case .mockpier-books/cases/01.json
+python examples/measure_transfers.py
+python -m unittest discover -s tests -v
+node --check mockpier/static/app.js
+```
+
+首次试写时已准备合成报文并完成导入器开发。从开始编写规则到调用命令约 17.04 秒，到命令结束约 17.22 秒。首个业务断言发生在第 6 步，位于命令内部计时的 26.64 毫秒处。它用创建响应返回的编号查回第一单，核对重试和冲突后目的馆仍为 West、图书为 B-7、册数仍为 2。此前的状态码、编号回显、11 步冒烟和 4 步自动探测都不计为首个业务断言。以上是一次试写记录，未计入仓库获取、造报文或产品开发。
+
+在新目录和不含 pip 的虚拟环境运行[复测脚本](../examples/measure_transfers.py)。5 次交替使用 HAR 和 Postman，首次安装、后四次重用原定义。每次都在设计进程结束后由标准库 HTTP 客户端另建新单，按新编号查回并逐字段比较。脚本自行启动常驻进程，测量不含主机预热和编写规则。
+
+| 毫秒 | HAR | Postman | HAR | Postman | HAR | 中位数 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 解析输入至首个业务断言 | 31.41 | 28.80 | 27.81 | 36.12 | 30.63 | 30.63 |
+| 启动设计命令至独立客户端查回新单 | 156.91 | 151.71 | 145.39 | 171.19 | 172.58 | 156.91 |
+
+### 失败对照与常驻复测
+
+| 操作 | 实际结果 |
+| --- | --- |
+| 只给录制文件，不提供验收条件 | 两写两读成功，业务用例 0 条，首个断言为空，REVIEW。未打包或安装。 |
+| 在旧用例里写错 `captures` 或给出不支持的 `capture` 对象 | 旧版仍会通过。现在在该步 FAIL。跨用例取号、重复命名也会失败。 |
+| 让书号和目的馆在样例中恰好相同，再调换字段映射 | 自动探测仍通过。独立用例换不同值后第 6 步 FAIL。修复前只断言状态仍能交付，修复后缺少异名字段证据时 REVIEW。改对映射并换值验收后 PASS。 |
+| 允许第二次发货 | 第 8 步期望 409，实际 200，FAIL。无 ZIP，未安装错误服务。 |
+| 设计进程退出后直连，8 次并发重试最后一单 | 5 笔新单各有独立编号。重试只返回原编号，换册数得 409，查询录制样例的旧号得 404。 |
+| 同端口同数据目录重启 | 记录、幂等响应、3 条延迟任务保留。快进后 3 次投递，模拟接收端写入 1 次，队列为空。另用本机独立接收程序核对 3 次 204，计数增量为 1。 |
+| 回放与兼容性 | 新 ZIP 在外部空目录两次回放 10 步成功。上轮印刷工单 ZIP 自带程序和本版程序分别通过旧用例的 9 步。培训班和印刷工单的独立 HTTP 复测也通过。 |
+
+本地全量回归由 53 项增至 64 项，含[录制与误报](../tests/test_recordings.py)和[常驻恢复](../tests/test_host.py)。覆盖 MCP 退出后直连、健康就绪、重启、并发空间隔离和过期清理。中英文控制台逻辑用 Node、模拟页面元素和本机 HTTP 验证，检查导入、切换语言、发货、快进。Postman 脚本用模拟对象核对成功取号和失败清空。未在真实浏览器和 Postman 客户端点击，未做跨机鉴权或长期负载试验。
+
+**English summary**　One recorded creation and lookup plus an independent ten-step case now exercise issued IDs, retries, two records and rejected dispatches. Missing rename evidence gives REVIEW. Swapping two fields fails with distinct inputs. Five local runs reached the first business check in a median 30.63 ms and a separate HTTP readback in 156.91 ms. These measurements exclude agent authoring and host startup. Coverage is limited to synthetic local systems.
+
 ## Print jobs
 
 2026-12-20 · Linux · Python 3.12.16 · 合成印刷工单 · 本机回环网络

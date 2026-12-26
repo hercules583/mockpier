@@ -132,7 +132,7 @@ function recordPanel(){
   const ob=svc.items[selected],dest=spec.states[ob.state],seen=svc.client[selected]
   return `<div class="card pad col">
   <div class="between"><h2>${t('业务状态','Record control')}</h2>${pill('v'+ob.version,'gray')}</div>
-  <div class="object"><div class="record"><span class="mono">${esc(spec.key)}</span><select id="record" aria-label="Record">${opts(Object.keys(svc.items).reverse(),selected)}</select></div>
+  <div class="object"><div class="record"><span class="mono">${esc(spec.server_id||spec.key)}</span><select id="record" aria-label="Record">${opts(Object.keys(svc.items).reverse(),selected)}</select></div>
     <div class="line"></div>${doc.external?pill(ob.state):flow(statusName(ob.state),seen?statusName(seen.state):t('未收到','No update'),seen&&seen.version===ob.version?t('已同步','In sync'):t('未同步','Pending'))}
     <div class="between"><code>${esc(ob.state)}</code><small>${doc.external?'HTTP':t('客户写入 ','Client writes ')+(seen?.writes||0)}</small></div>
   </div>
@@ -151,9 +151,12 @@ function homePage(){
     <div class="card pad col"><h2>${t('发给联调方','Share with a partner')}</h2><p>${t('导出独立运行包，包含当前服务、启动程序和 Postman 集合。运行数据留在本机。','Export this service, launchers and Postman requests. Runtime records stay here.')}</p>${btn('tab',t('查看交付包','Review kit'),'package','','package')}</div></div></div>`
 }
 function routes(){
-  const body=sampleBody(),id=selected||body[spec.key]
-  let rows=[]
-  if(stateful())rows=[['POST',spec.create,{...body,[spec.key]:idFor()}],['GET',spec.read.replace('{id}',id),{}],...spec.actions.map(r=>[r.method,r.path.replace('{id}',id),{}])]
+  const body=sampleBody(),id=selected||(!spec.server_id&&body[spec.key])
+  const rows=[]
+  if(stateful()){
+    rows.push(['POST',spec.create,spec.server_id?body:{...body,[spec.key]:idFor()}])
+    if(id)rows.push(['GET',spec.read.replace('{id}',id),{}],...spec.actions.map(r=>[r.method,r.path.replace('{id}',id),{}]))
+  }
   return rows.concat(spec.routes.map(r=>[r.method,r.path.replace(/\{[^}]+\}/g,'sample'),r.sample||{}]))
 }
 function routesPanel(){
@@ -205,9 +208,9 @@ function kitPage(){
   <div class="actions">${btn('check',t('自检','Self-test'),'check')}${link('kit',t('下载独立运行包','Download runnable ZIP'),'btn primary')}${link('postman','Postman')}${link('spec',t('服务定义','Contract'))}</div></div>
   <div class="two"><div class="card pad col">
   <h2>${t('1 · 导入接口说明','1 · Import API description')}</h2>
-  <p>${t('粘贴一组脱敏的 POST 请求和响应、OpenAPI / Swagger JSON 或每行一个接口。也可选本地文件。','Paste one redacted POST request and response, OpenAPI / Swagger JSON or one route per line. You can also choose a file.')}</p>
+  <p>${t('粘贴单组 POST 报文、OpenAPI 或接口清单。也可导入脱敏 HAR 或 Postman 文件，保留创建、按编号查询这两条记录及响应。','Paste a POST sample, OpenAPI or routes. For HAR or Postman, keep one redacted create and lookup with saved responses.')}</p>
   <div>${btn('samplePair',t('填入印刷工单样例','Try a print job sample'),'job','small')}</div>
-  <input type="file" aria-label="Import" id="file" accept=".json,.txt,.md">
+  <input type="file" aria-label="Import" id="file" accept=".json,.har,.txt,.md">
   ${field(t('服务代号','Service slug'),'newSlug','invoices')}
   <textarea id="source" rows="5" aria-label="Source">POST /invoices\nGET /invoices/{id}</textarea>
   <label class="check"><input type="checkbox" id="bind" checked>${t('关联每组支持的创建和查询接口','Link supported create/read pairs')}</label>
@@ -247,11 +250,18 @@ function requestBox(index){
   <label>JSON<textarea rows="7" id="body">${esc(json(body))}</textarea></label>
   <div class="row">${btn('execute',t('发送','Send'),'send','primary')}${btn('close',t('返回工作台','Done'))}</div><div id="answer"></div>`)
 }
+function createdId(input,output){
+  const id=spec.server_id?spec.server_id.split('.').reduce((o,k)=>o?.[k],output):input[spec.key]
+  if(!id)throw Error(t('创建响应中没有编号','Missing record ID'))
+  return id
+}
 async function demo(mode){
   if(svc.rule||svc.fault||svc.reject)throw Error(t('先关闭自动处理和故障注入，或使用新空间。','Clear active rules and faults first or use a new room.'))
-  const id=idFor(),target=spec.states[spec.initial][0]
-  const res=await call('POST',spec.create,{...sampleBody(),[spec.key]:id})
+  const body=sampleBody(),target=spec.states[spec.initial][0]
+  if(!spec.server_id)body[spec.key]=idFor()
+  const res=await call('POST',spec.create,body)
   if(res.status>=300)throw Error(json(res))
+  const id=createdId(body,res.body)
   selected=id
   if(mode==='retry')await cmd('reject',{count:1})
   const delay=['late','stale'].includes(mode)?1800:0
@@ -293,7 +303,7 @@ async function action(k,a){
     const method=val('method'),path=val('path'),body=method==='GET'?{}:JSON.parse(val('body'))
     const result=await call(method,path,body)
     $('answer').innerHTML=pill('HTTP '+result.status,result.status>=400?'red':'')+block(result.body)
-    if(result.status<300&&path===spec.create&&body[spec.key])selected=body[spec.key]
+    if(result.status<300&&method==='POST'&&path===spec.create)selected=createdId(body,result.body)
     tab='home'
   }
   if(k==='demo')return demo(a||'dup')
@@ -334,11 +344,12 @@ async function action(k,a){
       const links=Object.entries(res.sample.bindings).map(([out,field])=>field+' → '+out)
       const summary=[...links,...res.sample.state_fields.map(v=>t('状态','State')+' → '+v)]
       if(res.sample.unmapped.length)summary.push(t('未匹配字段','Unmapped')+' · '+res.sample.unmapped.join(', '))
+      if(res.spec.server_id)summary.unshift(t('从创建响应取号','ID from create')+' → '+res.spec.server_id)
       if(res.sample.headers_ignored)summary.push(t('已忽略请求头和响应头','Headers ignored'))
       if(res.spec.key==='mockpier_id')summary.push(t('有多个候选编号或未识别到编号，暂用 mockpier_id','Temporary key used · mockpier_id'))
       if(!links.length)summary.push(t('未找到原样返回的字段，请核对响应映射','No echoed fields found'))
       const review=t('已替换请求值。请确认唯一编号、查询路径、字段要求和状态。业务验收请用 design。','Request values replaced. Review ID, lookup path, required fields and states. Use design for acceptance.')
-      $('warnings').innerHTML=note(review)+block([res.spec.key+' · GET '+res.spec.read,...summary].join('\n'))
+      $('warnings').innerHTML=note(review)+block([(res.spec.server_id||res.spec.key)+' · GET '+res.spec.read,...summary].join('\n'))
     }else{
       $('warnings').innerHTML=note(t('已生成草稿，请审核字段、状态、返回值和鉴权约定。','Draft created. ')+res.warnings.join(' · '))
     }
